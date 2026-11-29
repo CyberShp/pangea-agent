@@ -38,6 +38,27 @@
 | DPDK EAL、mempool、mbuf、ring 与 PMD 自测 | `DPDK/dpdk` | `main` | `d55ccd4e6de64e3f797f60de9e81f1d60f849775` |
 | NVIDIA DOCA 官方 samples | `NVIDIA-DOCA/doca-samples` | `3.4.0` | `9c7dc8fce1ca3a592e333242e5a6a86b08fef4a0` |
 
+## 风险四轨方法论开源基线（risk-method-v2，2026-11-29 核验）
+
+| 用途 | 仓库 | 分支 | 固定提交 |
+| --- | --- | --- | --- |
+| Linux Kernel / systemd / iproute 锁集、引用预算、cleanup、RCU、timers 与反误报规范 | `masoncl/review-prompts` | `main` | `5865de7c40414e157f688eb1e95914e3784f11bc` |
+| 通用工程不变量（`LIFE`/`ASYNC`/`ERR`/`STATE`/`BOUNDS`）、QEMU/Zephyr 错误传播、并发与 DMA 规范 | `sashiko-dev/sashiko` | `main` | `27108173af378482e01821ab2cddfce5887ae37f` |
+| C/C++ 安全审查目录、`STATEINV` 不变量审计、变种四轴展开（`variant-analysis`）与 `fp-check` | `trailofbits/skills` | `main` | `149d7b21f4067765b82e67029730b42d228ef4b4` |
+| Trail of Bits Testing Handbook（C/C++ 安全检查清单、Linux/Windows 用户态与内核陷阱） | `trailofbits/testing-handbook` | `main` | `768209e84e800c10ce5884e82b69e02a4e3a0aa9` |
+| 内核态系统调用随机故障注入（错误路径验证思路） | `trailofbits/krf` | `master` | `b99b0c6dcec5f9e612eb68d535429dbddaa39f1c` |
+
+### 规范、静态分析与实证研究参考
+
+- SEI CERT C / C++ Coding Standard（`ERR`/`CON`/`MEM`/`FIO`/`ARR`/`INT` 规则）：https://cmu-sei.github.io/secure-coding-standards/ 。
+- Linux Kernel 官方文档（Locking、Memory Barriers、kref、`scripts/coccinelle/` 语义补丁）：https://docs.kernel.org/ 。
+- CodeQL C/C++ Security Queries（UAF、Double Free、整数溢出、异常路径泄漏）：https://codeql.github.com/codeql-query-help/cpp/ 。
+- Meta Infer（`Pulse` 错误可达见证、`RacerD` 锁一致性）：https://fbinfer.com/ 。
+- OFence（EuroSys'23，无锁代码内存屏障成对静态分析）：https://inria.hal.science/hal-04109096v1/document 。
+- FIFUZZ（USENIX Security'20）与 EH-Fuzz（IEEE TDSC'23–24，上下文敏感软件故障注入与错误覆盖）。
+- Linux Kernel 并发缺陷实证研究（ICSE'26）：https://sishuaigong.github.io/pdf/icse26-concurrencybugstudy.pdf 。
+- OpenResty / Nginx Lua 协程并发、cosocket 与 Glibc Arena 缓存泄漏案例：https://blog.openresty.com/en/xray-casestudy-lua-lru/ 。
+
 ## 使用边界
 
 - 规范版本先决定字段、状态与能力的解释范围；参考实现只补充可观察的生命周期和测试形状。
