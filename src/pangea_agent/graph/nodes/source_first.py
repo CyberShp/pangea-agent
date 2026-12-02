@@ -47,6 +47,7 @@ from pangea_agent.methodology import freeze_enabled_methodologies
 from pangea_agent.models.analysis import ActionState, RepositoryRef, WorkflowProgress
 from pangea_agent.models.source_first import SourceBinding
 from pangea_agent.repositories.resolver import resolve_repositories_from_contract
+from pangea_agent.test_capabilities import attach_test_capabilities, freeze_test_capabilities
 
 
 def _safe_key(value: str, fallback: str = "unit") -> str:
@@ -218,6 +219,7 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
     if scene and scene["coverage_requirement"] == "required" and not assets["coverage_diagnostics"]:
         raise ValueError("COVERAGE_INPUT_REQUIRED: 覆盖率分析需要已解析的覆盖率资产；请先查询或导入数据")
     freeze_enabled_methodologies(state["data_root"], run_dir, state["run_id"])
+    freeze_test_capabilities(state["data_root"], run_dir, incremental=incremental)
     frozen_rubrics = _freeze_source_first_rubrics(run_dir)
     supplement = incremental and incremental["request"]["mode"] == "supplement"
     repositories = incremental["repositories"] if supplement else resolve_repositories_from_contract(contract, state["data_root"])
@@ -529,6 +531,7 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
     attach_incremental_inputs(run_dir, task)
     attach_flow_stability_input(state, task)
     _attach_test_tool_references(task, run_directory(state))
+    attach_test_capabilities(run_directory(state), task)
     write_json(task_path, task)
     initialize_result(
         result_path,
@@ -892,6 +895,7 @@ def _make_analysis_actions(state: PangeaState, progress: WorkflowProgress, units
         attach_incremental_inputs(run_directory(state), task)
         attach_flow_stability_input(state, task)
         _attach_test_tool_references(task, run_directory(state))
+        attach_test_capabilities(run_directory(state), task)
         write_json(task_path, task)
         initialize_result(
             result_path,
@@ -999,6 +1003,7 @@ def _prepare_review(state: PangeaState, progress: WorkflowProgress) -> None:
     attach_flow_stability_input(state, task)
     attach_flow_comparison(state, task)
     _attach_test_tool_references(task, run_directory(state))
+    attach_test_capabilities(run_directory(state), task)
     write_json(task_path, task)
     initialize_result(
         result_path,
@@ -1278,6 +1283,7 @@ def _source_first_advance(state: PangeaState, progress: WorkflowProgress) -> Pan
                 attach_incremental_inputs(run_directory(state), comparison_task)
             attach_flow_comparison(state, comparison_task)
             _attach_test_tool_references(comparison_task, run_directory(state))
+            attach_test_capabilities(run_directory(state), comparison_task)
             write_json(comparison_task_path, comparison_task)
             initialize_result(
                 comparison_result_path,
@@ -1414,6 +1420,7 @@ def _source_first_advance(state: PangeaState, progress: WorkflowProgress) -> Pan
                 "result_path": str(closure_result_path),
             }
             _attach_test_tool_references(closure_task, run_directory(state))
+            attach_test_capabilities(run_directory(state), closure_task)
             write_json(closure_task_path, closure_task)
             write_json(closure_result_path, copy_result_for_closure(
                 original, SourceBinding(
