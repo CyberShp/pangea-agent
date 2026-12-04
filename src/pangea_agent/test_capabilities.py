@@ -105,22 +105,187 @@ def has_valid_formal_stamp(card: Any) -> bool:
     return False
 
 
-def resolve_knowledge_pack_dir(data_root: str | Path) -> tuple[Path, str]:
-    """Resolve the active Knowledge Pack directory deterministically without network or subprocess calls."""
+_BOOT_DISK_RE = re.compile(r"/dev/(?:sda\d*|vda\d*|hda\d*|xvda\d*)\b", re.IGNORECASE)
+_NODE_ROLES = frozenset({"host", "controller", "switch", "bmc", "jump"})
+
+
+def _clean_string_list(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return list(dict.fromkeys(_clean_text(v) for v in values if _clean_text(v)))
+
+
+def _normalize_step_slot(slot: Any) -> list[Any]:
+    if isinstance(slot, str):
+        trimmed = slot.strip()
+        return [trimmed] if trimmed else []
+    if isinstance(slot, list):
+        result: list[Any] = []
+        for item in slot:
+            if isinstance(item, str):
+                trimmed = item.strip()
+                if trimmed:
+                    result.append(trimmed)
+            elif isinstance(item, dict):
+                cmd = _clean_text(item.get("command") or item.get("path"))
+                if not cmd:
+                    continue
+                target = _clean_text(item.get("target_role") or item.get("target"))
+                step: dict[str, Any] = {}
+                if target:
+                    step["target"] = target
+                if item.get("kind") == "http":
+                    step["kind"] = "http"
+                    step["method"] = _clean_text(item.get("method") or "GET").upper()
+                    step["path"] = cmd
+                else:
+                    step["kind"] = "ssh"
+                    step["command"] = cmd
+                expect = _clean_text(item.get("expect"))
+                if expect:
+                    step["expect"] = expect
+                result.append(step)
+        return result
+    return []
+
+
+def _flatten_step_text(steps: list[Any]) -> str:
+    lines: list[str] = []
+    for item in steps:
+        if isinstance(item, str):
+            lines.append(item)
+        elif isinstance(item, dict):
+            parts = [item.get("target"), item.get("command"), item.get("path"), item.get("expect")]
+            lines.append(" ".join(p for p in parts if p))
+    return "\n".join(lines)
+
+
+def _card_fingerprint(raw_card: Any) -> str:
+    """Compute a deterministic SHA-256 fingerprint aligned with pangea-verify computeCardFingerprint."""
+    card = raw_card if isinstance(raw_card, dict) else {}
+    card_id = _clean_text(card.get("id"))
+    title = _clean_text(card.get("title"))
+    domain = _clean_text(card.get("domain"))
+    intent = _clean_text(card.get("intent"))
+    side_effect = card.get("side_effect")
+    side_effect = side_effect if side_effect in ("readonly", "mutating") else ""
+    required_roles = _clean_string_list(card.get("required_roles"))
+    precheck = _normalize_step_slot(card.get("precheck"))
+    execute = _normalize_step_slot(card.get("execute"))
+    verify_effect = _normalize_step_slot(card.get("verify_effect"))
+    cleanup = _normalize_step_slot(card.get("cleanup"))
+
+    combined = "\n".join(
+        _flatten_step_text(slot) for slot in (precheck, execute, verify_effect, cleanup)
+    )
+    valid_structured = (
+        bool(_CARD_ID_RE.match(card_id))
+        and bool(title and domain and intent and side_effect)
+        and bool(required_roles)
+        and all(role in _NODE_ROLES for role in required_roles)
+        and bool(execute and verify_effect)
+        and (side_effect != "mutating" or bool(precheck and cleanup))
+        and not _BOOT_DISK_RE.search(combined)
+    )
+    if valid_structured:
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "id": card_id,
+            "title": title,
+            "domain": domain,
+            "intent": intent,
+            "source_modules": _clean_string_list(card.get("source_modules")),
+            "required_roles": required_roles,
+            "side_effect": side_effect,
+        }
+        version_match = _clean_text(card.get("version_match"))
+        if version_match:
+            payload["version_match"] = version_match
+        topology_tags = _clean_string_list(card.get("topology_tags"))
+        if topology_tags:
+            payload["topology_tags"] = topology_tags
+        environment_scope = _clean_text(card.get("environment_scope"))
+        if environment_scope:
+            payload["environment_scope"] = environment_scope
+        payload["parameters"] = _clean_string_list(card.get("parameters"))
+        payload["precheck"] = precheck
+        payload["execute"] = execute
+        payload["verify_effect"] = verify_effect
+        payload["cleanup"] = cleanup
+        notes = _clean_text(card.get("notes"))
+        if notes:
+            payload["notes"] = notes
+    else:
+        payload = {
+            "id": card_id,
+            "title": title,
+            "domain": domain,
+            "intent": intent,
+            "side_effect": _clean_text(card.get("side_effect")),
+            "precheck": precheck,
+            "execute": execute,
+            "verify_effect": verify_effect,
+            "cleanup": cleanup,
+        }
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def resolve_knowledge_pack_layers(data_root: str | Path) -> dict[str, Any]:
+    """Resolve official read-only and local overlay Knowledge Pack directories deterministically."""
     root = Path(data_root).resolve()
     settings_path = root / ".pangea" / "verify-settings.json"
+    stored: dict[str, Any] = {}
     if settings_path.is_file():
         try:
-            stored = json.loads(settings_path.read_text(encoding="utf-8"))
-            configured = _clean_text(stored.get("knowledge_pack_dir")) if isinstance(stored, dict) else ""
-            if configured:
-                return Path(configured).resolve(), "verify_settings"
+            parsed = json.loads(settings_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                stored = parsed
         except (OSError, ValueError, TypeError):
-            pass
-    env_override = _clean_text(os.environ.get("PANGEA_VERIFY_KNOWLEDGE_PACK"))
-    if env_override:
-        return Path(env_override).resolve(), "env"
-    return (root / "knowledge-pack").resolve(), "default"
+            stored = {}
+
+    configured_local = _clean_text(stored.get("knowledge_pack_dir"))
+    if configured_local:
+        local_dir = Path(configured_local).resolve()
+        local_source = "verify_settings"
+    else:
+        env_local = _clean_text(os.environ.get("PANGEA_VERIFY_KNOWLEDGE_PACK"))
+        if env_local:
+            local_dir = Path(env_local).resolve()
+            local_source = "env"
+        else:
+            local_dir = (root / "knowledge-pack").resolve()
+            local_source = "default"
+
+    configured_official = _clean_text(stored.get("official_knowledge_pack_dir"))
+    official_dir: Path | None = None
+    official_source: str | None = None
+    if configured_official:
+        official_dir = Path(configured_official).resolve()
+        official_source = "verify_settings"
+    else:
+        env_official = _clean_text(os.environ.get("PANGEA_VERIFY_OFFICIAL_KNOWLEDGE_PACK"))
+        if env_official:
+            official_dir = Path(env_official).resolve()
+            official_source = "env"
+        else:
+            default_official = (root / "official-knowledge-pack").resolve()
+            if _clean_text(stored.get("official_git_url")) or default_official.is_dir():
+                official_dir = default_official
+                official_source = "default"
+
+    return {
+        "official_dir": official_dir,
+        "local_dir": local_dir,
+        "official_source_kind": official_source,
+        "local_source_kind": local_source,
+    }
+
+
+def resolve_knowledge_pack_dir(data_root: str | Path) -> tuple[Path, str]:
+    """Resolve the active Knowledge Pack directory deterministically without network or subprocess calls."""
+    layers = resolve_knowledge_pack_layers(data_root)
+    return layers["local_dir"], layers["local_source_kind"]
 
 
 def _distill_card(card: dict[str, Any]) -> dict[str, Any]:
@@ -167,6 +332,17 @@ def _read_tier_cards(tier_dir: Path) -> list[dict[str, Any]]:
     return cards
 
 
+def _read_formal_cards(pack_dir: Path) -> dict[str, dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    # Precedence: verified > human_attested (drafts are never frozen).
+    for tier in ("attested", "verified"):
+        for raw_card in _read_tier_cards(pack_dir / "cards" / tier):
+            card_id = _clean_text(raw_card.get("id"))
+            if card_id:
+                by_id[card_id] = raw_card
+    return by_id
+
+
 def freeze_test_capabilities(
     data_root: str | Path,
     run_dir: Path,
@@ -189,13 +365,38 @@ def freeze_test_capabilities(
             write_json(target, snapshot)
             return snapshot
 
-    pack_dir, source_kind = resolve_knowledge_pack_dir(data_root)
+    layers = resolve_knowledge_pack_layers(data_root)
+    official_dir: Path | None = layers["official_dir"]
+    local_dir: Path = layers["local_dir"]
+    source_kind: str = layers["local_source_kind"]
+
+    local_cards = _read_formal_cards(local_dir)
+    if official_dir is not None and official_dir != local_dir:
+        official_cards = _read_formal_cards(official_dir)
+    else:
+        official_cards = {}
+
     by_id: dict[str, dict[str, Any]] = {}
-    # Precedence: verified > human_attested (drafts are never frozen).
-    for tier in ("attested", "verified"):
-        for raw_card in _read_tier_cards(pack_dir / "cards" / tier):
-            distilled = _distill_card(raw_card)
-            by_id[distilled["id"]] = distilled
+    for card_id in sorted(set(official_cards) | set(local_cards)):
+        off_card = official_cards.get(card_id)
+        loc_card = local_cards.get(card_id)
+        if off_card is not None and loc_card is None:
+            chosen = off_card
+        elif loc_card is not None and off_card is None:
+            chosen = loc_card
+        else:
+            assert off_card is not None and loc_card is not None
+            off_hashes = {_card_fingerprint(off_card)}
+            off_content_sha = _clean_text(off_card.get("content_sha256")).lower()
+            if _SHA256_RE.match(off_content_sha):
+                off_hashes.add(off_content_sha)
+            base_sha = _clean_text(loc_card.get("base_official_sha256")).lower()
+            ack_sha = _clean_text(loc_card.get("acknowledged_official_sha256")).lower()
+            use_local = base_sha in off_hashes or (
+                loc_card.get("prefer_local") is True and ack_sha in off_hashes
+            )
+            chosen = loc_card if use_local else off_card
+        by_id[card_id] = _distill_card(chosen)
 
     items = [by_id[key] for key in sorted(by_id)]
     canonical = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
