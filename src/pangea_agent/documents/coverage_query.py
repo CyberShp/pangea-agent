@@ -110,8 +110,13 @@ def collect_pages(argv: list[str], folder: Path, timeout: float) -> tuple[dict, 
     while True:
         page_path = folder / f"page-{offset}.json"
         with page_path.open("wb") as stdout, (folder / "query-stderr.log").open("ab") as stderr:
-            process = subprocess.run([*argv, "--limit", str(limit), "--offset", str(offset)],
-                                     stdout=stdout, stderr=stderr, timeout=max(0.001, deadline - time.monotonic()))
+            process = subprocess.run(
+                [*argv, "--limit", str(limit), "--offset", str(offset)],
+                stdout=stdout,
+                stderr=stderr,
+                env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+                timeout=max(0.001, deadline - time.monotonic()),
+            )
         page = json.loads(page_path.read_text(encoding="utf-8-sig"))
         if not isinstance(page, dict):
             raise ValueError("查询未返回 combined JSON 对象")
@@ -136,6 +141,17 @@ def collect_pages(argv: list[str], folder: Path, timeout: float) -> tuple[dict, 
         else:
             if identity != fingerprint:
                 raise ValueError("覆盖率报告来源、时间戳或范围已变化，请重新查询；未合并不同报告")
+            page_matched_dirs = returned_scope.get("matched_dirs")
+            if isinstance(page_matched_dirs, list):
+                merged_scope = merged.setdefault("scope", {})
+                existing_dirs = merged_scope.get("matched_dirs")
+                combined_dirs = list(existing_dirs) if isinstance(existing_dirs, list) else []
+                seen_dirs = set(combined_dirs)
+                for item in page_matched_dirs:
+                    if item not in seen_dirs:
+                        seen_dirs.add(item)
+                        combined_dirs.append(item)
+                merged_scope["matched_dirs"] = combined_dirs
             for section, kinds in (("uncovered", ("functions", "lines", "branches")), ("indeterminate", ("branches",))):
                 for kind in kinds:
                     merged.setdefault(section, {}).setdefault(kind, []).extend(page.get(section, {}).get(kind, []))

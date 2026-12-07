@@ -123,8 +123,136 @@ class CoverageReferenceScope(unittest.TestCase):
         self.assertFalse((run / "inputs/source/demo/api/entry.c").exists())
 
     def test_reference_only_scope_cannot_be_promoted_to_coverage_ownership(self):
-        with self.assertRaisesRegex(ValueError, "用户指定范围没有可分析"):
+        with self.assertRaisesRegex(ValueError, "不在覆盖率查询目录（module）内.*补测主责"):
             self.create(scope=["api"])
+
+    def test_platform_matched_dirs_align_repo_relative_source_scope(self):
+        for name, content in {
+            "src/m1/m2/m3/core.c": "int m3_core(void) {\n    return 1;\n}\n",
+            "src/m1/m2/m3/core.h": "int m3_core(void);\n",
+            "src/other/caller.c": "int caller(void) { return 0; }\n",
+            "other/m3/decoy.c": "int decoy(void) { return 0; }\n",
+        }.items():
+            file = self.repo / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding="utf-8")
+        platform_dir = "M0/build/rpmbuild/BUILD/pkg-1.0/M0/src/m1/m2/m3"
+        combined = self.root / "platform-coverage.json"
+        write_json(combined, {
+            "status": "success",
+            "scope": {
+                "requested": "M0",
+                "recursive": True,
+                "matched_dirs": [platform_dir],
+            },
+            "summary": {"per_source": [{"source": "summary"}]},
+            "uncovered": {
+                "functions": [
+                    {
+                        "source": "summary",
+                        "relative_path": f"{platform_dir}/core.c",
+                        "uncovered_functions": [{"function": "m3_core", "count": 0}],
+                    },
+                ],
+                "lines": [
+                    {
+                        "source": "summary",
+                        "relative_path": f"{platform_dir}/core.c",
+                        "uncovered_lines": [{"line": 2, "count": 0}],
+                    },
+                ],
+                "branches": [],
+            },
+        })
+        asset = import_asset(str(self.root), str(combined), "coverage")
+        prepare_asset_extraction(str(self.root), asset.asset_id)
+        request = self.root / "platform-request.json"
+        write_json(request, {
+            "data_root": str(self.root),
+            "repository": "demo",
+            "target": "m3 coverage",
+            "source_scope": ["src/m1/m2/m3", "src/other", "other/m3"],
+            "context_scope": [],
+            "analysis_profile": "behavior-test-v2",
+            "analysis_settings": {"scenario": "coverage-analysis", "mode": "speed"},
+            "asset_ids": [asset.asset_id],
+        })
+        created = run_module_analysis(str(request))
+        run = self.root / "runs" / created["run_id"]
+        task = read_json(Path(created["agent_actions"][0]["task_path"]))
+        self.assertEqual(paths(task["owned_scope_paths"]), {"src/m1/m2/m3/core.c", "src/m1/m2/m3/core.h"})
+        self.assertEqual(paths(task["reference_scope_paths"]), {"src/other/caller.c", "other/m3/decoy.c"})
+        gaps = read_json(run / "inputs/coverage-gaps.json")
+        self.assertEqual({g["matches"][0]["path"] for g in gaps}, {"src/m1/m2/m3/core.c"})
+        self.assertEqual({g["coverage_type"] for g in gaps}, {"function", "line"})
+
+    def test_in_query_scopes_and_parse_respect_segment_boundaries_and_nonrecursive(self):
+        from pangea_agent.documents.coverage import in_query_scopes, parse_coverage_combined
+
+        platform_dir = "M0/build/rpmbuild/BUILD/pkg-1.0/M0/src/m1/m2/m3"
+        scopes = [{"requested": "M0", "recursive": False, "matched_dirs": [platform_dir]}]
+        self.assertTrue(in_query_scopes("src/m1/m2/m3/a.c", scopes))
+        self.assertFalse(in_query_scopes("src/m1/m2/m3/sub/a.c", scopes))
+        self.assertFalse(in_query_scopes("other/m3/a.c", scopes))
+        self.assertFalse(in_query_scopes("m2/m3/a.c", [{"requested": "M0", "matched_dirs": ["M0/xm2/m3"]}]))
+        self.assertFalse(in_query_scopes("root_file.c", scopes))
+
+        combined = self.root / "modern-repo-requested.json"
+        write_json(combined, {
+            "status": "success",
+            "scope": {
+                "requested": "src/m1/m2/m3",
+                "recursive": True,
+                "matched_dirs": [platform_dir],
+            },
+            "summary": {"per_source": [{"source": "summary"}]},
+            "uncovered": {
+                "functions": [
+                    {
+                        "source": "summary",
+                        "relative_path": f"{platform_dir}/core.c",
+                        "uncovered_functions": [{"function": "m3_core", "count": 0}],
+                    },
+                    {
+                        "source": "summary",
+                        "relative_path": "OTHER/src/out.c",
+                        "uncovered_functions": [{"function": "out_fn", "count": 0}],
+                    },
+                ],
+                "lines": [],
+                "branches": [],
+            },
+        })
+        parsed = parse_coverage_combined(combined)
+        self.assertEqual([r["path"] for r in parsed["records"]], [f"{platform_dir}/core.c"])
+        self.assertTrue(any("OTHER/src/out.c" in w for w in parsed["warnings"]))
+
+    def test_collect_pages_merges_matched_dirs_and_forces_utf8_env(self):
+        from pangea_agent.documents.coverage_query import collect_pages
+
+        script = self.root / "fake_query.py"
+        script.write_text(
+            "import json, os, sys\n"
+            "assert os.environ.get('PYTHONUTF8') == '1'\n"
+            "assert os.environ.get('PYTHONIOENCODING') == 'utf-8'\n"
+            "offset = int(sys.argv[sys.argv.index('--offset') + 1])\n"
+            "page = {\n"
+            "  'status': 'success',\n"
+            "  'scope': {'requested': 'M0', 'recursive': True, 'matched_dirs': ['M0/build/M0/src/a'] if offset == 0 else ['M0/build/M0/src/a', 'M0/build/M0/src/b']},\n"
+            "  'snapshot': {'sources': [{'source': 'summary', 'coverage_timestamp': '2026-12-03T00:00:00Z'}]},\n"
+            "  'summary': {'per_source': [{'source': 'summary', 'metrics': ['line'], 'coverage_timestamp': '2026-12-03T00:00:00Z'}]},\n"
+            "  'uncovered': {'functions': [], 'lines': [], 'branches': []},\n"
+            "  'pagination': {'has_more': offset == 0, 'total_files': 2, 'continue_with': {'offset': 100, 'limit': 100} if offset == 0 else None},\n"
+            "}\n"
+            "print(json.dumps(page, ensure_ascii=False))\n",
+            encoding="utf-8",
+        )
+        import sys
+        folder = self.root / "pages"
+        folder.mkdir()
+        merged, exit_code = collect_pages([sys.executable, str(script), "--scope", "M0"], folder, 30)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(merged["scope"]["matched_dirs"], ["M0/build/M0/src/a", "M0/build/M0/src/b"])
 
     def test_no_query_scope_keeps_original_ownership(self):
         _, _, task = self.create(query=False)

@@ -245,7 +245,8 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
                 groups[repo]["code_paths"].append(relative)
     # Query scope limits coverage ownership, not the user's authorized read boundary.
     coverage_scopes = [d.get("scope") for d in assets["coverage_diagnostics"]
-                       if isinstance(d.get("scope"), dict) and d["scope"].get("requested")]
+                       if isinstance(d.get("scope"), dict) and (d["scope"].get("requested") or d["scope"].get("matched_dirs"))]
+    filtered_by_coverage_scope = False
     if contract.get("analysis_settings", {}).get("scenario") == "coverage-analysis" and coverage_scopes and not incremental:
         from pangea_agent.documents.coverage import in_query_scopes
         for group in expansion.get("groups", []):
@@ -256,6 +257,7 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
                 else:
                     # Keep only files already resolved from source_scope. They remain
                     # searchable/frozen references, never coverage-gap ownership.
+                    filtered_by_coverage_scope = True
                     group.setdefault("context_paths", []).append(path)
                     expansion.setdefault("context_files", []).append({
                         "repo_id": group["repo_id"], "path": path,
@@ -306,6 +308,15 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
                 if item["repo_id"] == group.get("repo_id"):
                     group.setdefault("context_paths", []).append(item["path"])
     if not any(group.get("code_paths") for group in expansion.get("groups", [])):
+        if filtered_by_coverage_scope:
+            requested_scopes = ", ".join(
+                dict.fromkeys(str(scope.get("requested", "")).strip() for scope in coverage_scopes if scope.get("requested"))
+            )
+            scope_hint = f"（{requested_scopes}）" if requested_scopes else ""
+            raise ValueError(
+                f"用户指定范围中的源码均不在覆盖率查询目录{scope_hint}内，没有可作为补测主责的源码文件；"
+                "请核对源码范围与覆盖率查询目录是否对应同一模块"
+            )
         raise ValueError(
             f"用户指定范围没有可分析的 {'Lua' if analysis_language == 'lua' else 'C/C++'} 源码"
         )

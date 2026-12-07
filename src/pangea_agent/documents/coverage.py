@@ -194,7 +194,12 @@ def parse_coverage_combined(path: Path) -> dict:
     if modern and selected and selected != preferred:
         warnings.append(f"首选来源 {preferred} 缺失，实际采用 {selected}；不同来源未合并")
     scope = data.get("scope") or data.get("meta", {}).get("scope", {})
-    requested = str(scope.get("requested", "")).replace("\\", "/").strip("/").casefold()
+    requested = _normalize_dir_path(scope.get("requested", ""))
+    matched_dirs = [
+        normalized
+        for raw_dir in (scope.get("matched_dirs") if isinstance(scope.get("matched_dirs"), list) else [])
+        if isinstance(raw_dir, str) and (normalized := _normalize_dir_path(raw_dir))
+    ]
     records, seen = [], set()
     for kind in ("function", "line", "branch"):
         key = {"function": "uncovered_functions", "line": "uncovered_lines", "branch": "uncovered_branches"}[kind]
@@ -209,9 +214,17 @@ def parse_coverage_combined(path: Path) -> dict:
                 if group.get("source") != selected:
                     continue
                 group = {**group, "file_path": group.get("relative_path")}
-                file_path = str(group.get("file_path") or "").replace("\\", "/")
-                parent = file_path.rsplit("/", 1)[0].casefold()
-                if requested and not (parent == requested or (scope.get("recursive", True) and parent.startswith(requested + "/"))):
+                file_path = str(group.get("file_path") or "").replace("\\", "/").strip("/")
+                parent = file_path.rsplit("/", 1)[0].casefold() if "/" in file_path else ""
+                recursive = scope.get("recursive", True)
+                in_scope = (
+                    _dir_matches_candidate(parent, requested, recursive=recursive)
+                    or any(
+                        _dir_matches_candidate(parent, matched_dir, recursive=recursive)
+                        for matched_dir in matched_dirs
+                    )
+                )
+                if (requested or matched_dirs) and not in_scope:
                     warnings.append(f"报告路径不在所选目录内：{file_path}；未作为分析目标")
                     continue
             if not isinstance(group, dict) or not group.get("source") or not group.get("file_path"):
@@ -257,6 +270,7 @@ def parse_coverage_combined(path: Path) -> dict:
             "acquisition": {**{key: data.get(key) for key in
                             ("status", "message", "sources", "missing", "query_input", "query_resolution",
                              "scope", "summary", "snapshot", "source_semantics", "pagination")},
+                            "scope": scope or data.get("scope"),
                             "selected_source": selected if modern else None}}
 
 
@@ -272,13 +286,46 @@ def relevant_zero_coverage(report: dict) -> list[dict]:
     ]
 
 
+def _normalize_dir_path(value: str) -> str:
+    normalized = str(value).replace("\\", "/").strip("/").casefold()
+    return "" if normalized == "." else normalized
+
+
+def _dir_matches_candidate(
+    parent: str,
+    candidate: str,
+    *,
+    recursive: bool,
+    allow_candidate_suffix: bool = False,
+) -> bool:
+    if not parent or not candidate:
+        return False
+    if parent == candidate or parent.endswith("/" + candidate):
+        return True
+    if allow_candidate_suffix and candidate.endswith("/" + parent):
+        return True
+    if recursive and (parent.startswith(candidate + "/") or "/" + candidate + "/" in "/" + parent + "/"):
+        return True
+    return False
+
+
 def in_query_scopes(path: str, scopes: list[dict]) -> bool:
-    """Match whole directory segments, including repository prefixes before module."""
-    parent = path.replace("\\", "/").rsplit("/", 1)[0].casefold()
+    """Match whole directory segments across repository and platform query paths."""
+    normalized_path = str(path).replace("\\", "/").strip("/")
+    parent = normalized_path.rsplit("/", 1)[0].casefold() if "/" in normalized_path else ""
+    if not parent:
+        return False
     for scope in scopes:
-        requested = str(scope["requested"]).replace("\\", "/").strip("/").casefold()
-        if parent == requested or parent.endswith("/" + requested):
+        recursive = scope.get("recursive", True)
+        requested = _normalize_dir_path(scope.get("requested", ""))
+        if _dir_matches_candidate(parent, requested, recursive=recursive, allow_candidate_suffix=True):
             return True
-        if scope.get("recursive", True) and (parent.startswith(requested + "/") or "/" + requested + "/" in "/" + parent + "/"):
-            return True
+        matched_dirs = scope.get("matched_dirs")
+        if isinstance(matched_dirs, list):
+            for raw_dir in matched_dirs:
+                if not isinstance(raw_dir, str):
+                    continue
+                matched_dir = _normalize_dir_path(raw_dir)
+                if _dir_matches_candidate(parent, matched_dir, recursive=recursive, allow_candidate_suffix=True):
+                    return True
     return False
