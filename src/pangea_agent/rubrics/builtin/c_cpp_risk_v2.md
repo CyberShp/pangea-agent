@@ -22,7 +22,7 @@
 
 ## 轨道三：资源配平与内存/句柄泄漏、重复释放（`resource_lifecycle`）
 
-先看 `track_topology.file_directory`（**优先 `phase_hint="runtime"`，最后 `init_or_boot`**），锚点：`alloc_flow_slices`（重点 `uncleaned_exit_lines`）、`resource_anchors`（重点 `global_alloc_assign`）、`error_slices`、`risk_blueprint.resource_entities`（主责运行态全路径泄漏与重复释放；释放后悬空访问归轨道四）。逐函数通读源码核对 **L1–L10 靶标**：
+先看 `track_topology.file_directory`（**优先 `phase_hint="runtime"`，最后 `init_or_boot`**），锚点：`alloc_flow_slices`（重点 `uncleaned_exit_lines`）、`resource_anchors`（重点 `global_alloc_assign`）、`error_slices`、`risk_blueprint.resource_entities`（主责运行态全路径泄漏与重复释放；释放后悬空访问归轨道四）。**`excluded` 仅表示本条 check 的 `hypothesis`（配平/泄漏）已排除，不代表函数无缺陷；通读全函数时若看到“非清零申请 + 部分写入 + 传出后按字符串消费”，须按跨轨铁证直接以 `track="memory_corruption"` 建账，证据不足记 `unresolved`，严禁并入配平结论。**逐函数通读源码核对 **L1–L10 靶标**：
 1. **L1 早退/校验后置/`goto` 阶梯错位**：紧盯 `uncleaned_exit_lines`，**`source-read` 一次读完 `[fn_start_line, fn_end_line]` 全函数**，核对全部 `return`/`goto`/`break`/`continue` 与 `macro_exit_candidate`；严防“前部申请工作缓冲 + 多步校验早退漏释放”及堆栈陷阱（按申请点与全出口配对，不只看栈顶）。
 2. **L2 Callee 分配传出漏释放**：核查 `ownership_out_candidate=true`（返回值/`&out` 出参）调用方成败分支释放及 helper 内部半初始化报错自清理。
 3. **L3 浅释放（Indirect Leak）**：核查 `destroy`/`free`/`reset`/`clear` 在 `free(obj)` 或 `memset(obj,0,...)` 前是否递归释放全部动态子成员。
@@ -38,7 +38,7 @@
 
 ## 轨道四：踩内存与跨线程/跨进程悬空访问（`memory_corruption`）
 
-锚点：`track_topology.memory_anchors`（`cross_fn_dangling_candidate`、`unnullified_member_after_release`、`post_release_use_in_fn`、`shared_mem_or_slot_op`、`raw_memory_op`）、`shared_access_matrix`、`risk_blueprint.memory_hazard_zones`：
+锚点：`track_topology.memory_anchors`（`cross_fn_dangling_candidate`、`unnullified_member_after_release`、`post_release_use_in_fn`、`shared_mem_or_slot_op`、`raw_memory_op`、`string_consume`）、`shared_access_matrix`、`risk_blueprint.memory_hazard_zones`：
 1. **跨线程 / 跨进程 / DMA 释放后访问（头号主靶）**：
    - **Reference Budget 单行证明**：上报跨线程/异步 UAF 前在 `reasoning` 或 `interleaving_or_path` 写清 `budget: acquires=[...], releases=[...], free_reachable_without_pin=[proof]`（pin 含引用计数/持锁/RCU 读段）；有有效 pin 或同步排空则 `excluded`。
    - **池归还即逻辑释放（Pool Return = Logical Free）**：严禁因池/SHM 地址常驻不段错误否认 UAF；**逻辑释放后写必报**，**逻辑释放后读仅当脏值驱动关键分支/索引/长度决策时上报**。
@@ -47,4 +47,5 @@
    - **跨锁/跨休眠裸指针、无世代号池/SHM 槽位复用与引用计数归零窗口**：解锁后继续读写旧裸指针；槽位复用缺锁与 `gen`/`epoch`/`magic` 校验；非原子递减或 `put`/`unref` 后继续读字段。
 2. **共享内存 Double-Fetch 与 `realloc` 别名悬空**：跨进程 SHM/RingBuffer/用户态内存先读 `len`/`offset`/`hdr` 校验后再二次直读拷贝或索引，对端篡改击穿校验；`realloc` 移动堆块后其余局部/结构体/链表旧指针别名全部悬空。
 3. **空间越界写、类型混淆、算术溢出与未初始化内存**：`memcpy`/`memmove`/`memset`/`strcpy` 长度错算（负转 `size_t`、无符号减法下溢、`n * sizeof(T)` 与 `(a + b - 1) / b` 回绕、`sizeof(指针)`、未扣包头、移位超位宽）；**`snprintf` 返回欲写长度而非实际写入长度**累加偏移越界；`memcmp`/`strncmp` 长度取自长缓冲越界读；数组/RingBuffer 下标越界；按外部 tag 强转为更大扩展结构体、`union` 错 tag 读、`void*` 回调强转错型、受控 `static_cast`；`qsort` 非传递比较器（`a - b` 溢出）驱动越界写；未初始化栈/padding 字节外泄或野指针解引用。
-4. **打桩配方**：`interleaving_or_path` 写精确交错、Double-Fetch 篡改窗或越界算式；运行时抓现场标 `needs_runtime_verification`，配 `memory_poison_or_bound_probe` 或 `race_window_delay`（毒化 `0xdeadbeef` + 延迟 + ASAN/PageGuard 观测）。
+4. **堆缓冲内容契约：未初始化与缺终止符**：非清零分配（`malloc`/`realloc`/自研 `alloc` 未 `memset`，区别于 `calloc`/`zalloc`）→ 部分写入（按长度 `memcpy`/`memcpy_s`、`strncpy`/`strncpy_s` 截断不补 `\0`、按分隔符或单批上限截取、错误/提前退出后半填充）→ 跨函数传出后被按字符串/结构语义消费（`strlen`/`strchr`/`strstr`/`strtok`/`sscanf`/`strtol`/`atoi`/`%s` 日志/`strcmp`/拿内容字段比对判定分支），逐条核查消费前是否保证零终止或有显式长度上界；同时核查长度语义错位（含/不含终止符、字节数 vs 元素数）。要求沿调用方追到消费点，上报时在 `interleaving_or_path` 写出“申请点→写入点→消费点”三段；触发依赖规模阈值/堆残留时标 `needs_runtime_verification`，打桩用 `memory_poison_or_bound_probe`（申请后填充非零毒化字节，观测越界读/解析异常）。
+5. **打桩配方**：`interleaving_or_path` 写精确交错、Double-Fetch 篡改窗或越界算式；运行时抓现场标 `needs_runtime_verification`，配 `memory_poison_or_bound_probe` 或 `race_window_delay`（毒化 `0xdeadbeef` + 延迟 + ASAN/PageGuard 观测）。

@@ -29,8 +29,9 @@ _TRACK_KEYWORDS: dict[str, tuple[str, ...]] = {
     "memory_corruption": (
         "踩内存", "内存踩踏", "内存破坏", "踩坏", "越界", "溢出", "野指针", "悬空", "释放后使用",
         "释放后访问", "释放后写", "已释放", "重分配", "槽位", "共享内存", "未置空", "未初始化",
+        "终止符", "未终止", "缺少结束符",
         "空指针", "段错误", "asan", "addresssanitizer", "segfault", "sigsegv", "null pointer",
-        "nullptr", "coredump", "core dump",
+        "nullptr", "coredump", "core dump", "null terminator", "nul-terminat",
         "uaf", "use-after-free", "use after free", "dangling", "stale pointer", "stale handle",
         "wild pointer", "stomp", "slot", " = null", "memory corruption", "heap corruption", "stack corruption",
         "out-of-bounds", "out of bounds", "oob", "buffer overflow", "heap-buffer-overflow",

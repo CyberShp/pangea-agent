@@ -15,7 +15,7 @@
 - `resource_entities`：跨函数/跨文件受管资源（会话/升级上下文、堆缓冲、fd/socket、句柄、引用计数、定时器、队列/DMA/mempool 额度）、并发/建连/恢复路径惰性初始化或覆写的全局/静态指针（对照 `global_alloc_candidates`，勿因小缓冲如 4KB 遗漏）、以及多出口分配校验函数族；写明获取点、所有权流转（含 callee 失败是否消费入参）与释放点（供 `resource_lifecycle` 查 L1–L10）。
 - `concurrency_contexts`：独立执行流（主线程、并发工作线程、中断/软中断/信号、定时器/异步回调、Skynet/OpenResty 协程、IPC 对端进程）、单函数并发重入共享态、弱内存序 publish/consume 标志对及预期保护（供 `concurrency_timing` 与 `resource_lifecycle`）。
 - `transaction_chains`：多步状态修改、耦合元数据更新（计数/bitmap/checksum/dirty flag）、资源分配或跨边界调用的核心事务入口链（供 `error_rollback`）。
-- `memory_hazard_zones`：跨线程/跨进程共享指针、销毁与回调/定时器/DMA 注销排空交错点、池/Ring/SHM 复用槽位与 Double-Fetch 读取区、`realloc` 别名热点、非常量长度/变长结构体写边界（供 `memory_corruption`）。
+- `memory_hazard_zones`：跨线程/跨进程共享指针、销毁与回调/定时器/DMA 注销排空交错点、池/Ring/SHM 复用槽位与 Double-Fetch 读取区、`realloc` 别名热点、非常量长度/变长结构体写边界、非清零堆缓冲部分写入后跨函数按字符串/结构消费的数据契约点（供 `memory_corruption`）。
 - `state_invariants`（可选，状态机/长生命周期结构体密集模块建议填写）：核心结构体跨 `init`/`reset`/`refill`/`error`/`free` 须保持的字段不变量及全部写者（四轨共享核对）。
 
 ```json
@@ -35,8 +35,8 @@
   1. `error_rollback`：异常分支、耦合元数据回滚与错误码传播（覆盖 `transaction_chains`/`state_invariants`；**默认兼任主干流程 owner 与跨轨 DTS 兜底认领轨**）。
   2. `concurrency_timing`：锁纪律、弱内存序与存活态并发竞态（覆盖 `concurrency_contexts`；多并发域时按域拆互不重叠子单元）。
   3. `resource_lifecycle`：L1–L10 泄漏、并发全局惰性初始化覆写、跨阶段孤儿与重复释放（对照 `uncleaned_exit_slices`/`alloc_flow_slices`/`global_lazy_or_alloc_writes`，**覆盖全部含分配/资源获取的目标文件**）。
-  4. `memory_corruption`：跨线程/跨进程/DMA 释放后访问踩内存、Double-Fetch、`realloc` 别名、类型混淆与空间越界写（覆盖 `memory_hazard_zones`）。
+  4. `memory_corruption`：跨线程/跨进程/DMA 释放后访问踩内存、Double-Fetch、`realloc` 别名、类型混淆与空间越界写（覆盖 `memory_hazard_zones` **及全部含 `memory_anchors`（`raw_memory_op`/`string_consume`）的目标文件**，与资源轨“覆盖全部含分配/资源获取的目标文件”对称；同一文件被资源轨持有不构成内存轨跳过的理由）。
 - **四轨完备红线**：对 C/C++，**严禁因 `target`/`focus` 只提“内存泄漏”就跳过 `memory_corruption` 或其他轨道**；除非用户显式指定单轨或目标无指针/缓冲/并发共享态，四轨必齐派。
 - **启动目录隔离与防注意力饱和拆单（硬约束）**：范围同时含 `init_or_boot`（`init/`、`*_init.c`）与 `runtime` 业务文件时，`resource_lifecycle`（及大范围 `concurrency_timing`/`memory_corruption`）**严禁将 `init/` 与运行期文件混塞同单**；须按运行期业务契约闭包拆为独立高优细单（控制单单元源码规模，防超长文件族致 Worker 注意力饱和漏看冷门错误出口），`init/` 单独隔离为尾单。
-- **单主干画图与 DTS 点名认领**：仅指定 **1 个主干单元**（默认 `error_rollback`）在 `purpose` 交付模块流程（`kind=flow`，含 `sequence`/`call_graph`），其余轨注明免重复画图。每条导入的 DTS/MR/资产特征须在对应轨 `purpose` **显式写出单号/ID 归属**（泄漏→`resource_lifecycle`，踩内存/空指针/越界→`memory_corruption`，并发/锁/内存序→`concurrency_timing`，跨轨兜底→`error_rollback`）。
+- **单主干画图与 DTS 点名认领**：仅指定 **1 个主干单元**（默认 `error_rollback`）在 `purpose` 交付模块流程（`kind=flow`，含 `sequence`/`call_graph`），其余轨注明免重复画图。每条导入的 DTS/MR/资产特征须在对应轨 `purpose` **显式写出单号/ID 归属**（泄漏→`resource_lifecycle`，踩内存/空指针/越界/未初始化/缺终止符/长度语义错位→`memory_corruption`，并发/锁/内存序→`concurrency_timing`，跨轨兜底→`error_rollback`）。
 - 每轨单元的 `owned_files`/`context_files` 须同时纳入“创建/加锁/写入”与“销毁/注销/跨流回调”两侧（只读参考放 `context_files`），严禁只看半边契约；确无某轨物理对象时方可跳过并在 `summary` 说明依据。

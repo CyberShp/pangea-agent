@@ -15,6 +15,7 @@
    - **全量原生深潜**：无论是否导入 DTS，`resource_lifecycle` 须逐函数对账全部分配点（`alloc_flow_slices`/`uncleaned_exit_lines` 用 `source-read` 读完 `[fn_start_line, fn_end_line]` 全函数、`global_alloc_assign` 严禁按单线程放行 `if (P == NULL) P = alloc()`，遇 `truncated` 补读全函数）。四轨均须对照 `risk_blueprint.state_invariants` 核查本轨触及的字段不变量。
    - **`excluded` 必填实现引文与护卫耦合证明（禁止凭注释/概率放行）**：
      - 记 `excluded` 时 `evidence_quotes` **必须逐字贴出实际实现体**中的释放行、所有权挂接行、加锁/同步排空代码或 `#ifdef` 生效分支，严禁凭注释、宏名或函数名放行；若以状态 guard 排除空指针/悬空风险，须核查该 guard 全部写者与置空路径是否强耦合同步。
+     - `excluded` 的作用范围仅限 `hypothesis` 所述缺陷类，`reasoning` 写明本次核查的缺陷类；不得以配平/释放结论覆盖内容初始化、终止符或长度语义问题。
      - **撤回举证倒置与禁止“概率低”打发**：已查实可致崩溃、死锁、踩内存或无界泄漏的路径，**严禁以“调用方通常不会传”“偶发错误概率极低”放行**，除非从源码结构证明**不可达**；推翻初步缺陷结论须给出更硬的结构性反证引文。
    - **完备性对账**：结束前核对 `work-finish` 提示的 `uncovered_alloc_functions`，优先补查运行态项；预算耗尽写 `conclusion="unresolved"`。
 4. **两级实证与上下文敏感打桩**：`static_proven`（静态铁证闭环）；`needs_runtime_verification`（受调度/偶发内部失败限制，必填 `runtime_uncertainty`、`instrumentation.points` 及配对 `kind=test_case, purpose="risk", execution_readiness="needs_instrumentation"`）。`fault_return` 桩点须在 `action` 写明**调用栈上下文与第 N 次命中条件**；并发/UAF 须在 `interleaving_or_path` 或 `reasoning` 写清并排执行流交错或引用存活预算。

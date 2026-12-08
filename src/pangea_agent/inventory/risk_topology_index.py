@@ -35,7 +35,14 @@ _RELEASE_EXACT = frozenset(
 )
 _RAW_MEM_WRITE_EXACT = frozenset(
     "memcpy memmove memset bcopy bzero strcpy strncpy strcat strncat "
-    "sprintf vsprintf snprintf vsnprintf".split()
+    "sprintf vsprintf snprintf vsnprintf "
+    "memcpy_s memmove_s memset_s strcpy_s strncpy_s strcat_s strncat_s "
+    "sprintf_s snprintf_s vsprintf_s vsnprintf_s".split()
+)
+_STR_CONSUME_EXACT = frozenset(
+    "strlen strnlen strchr strrchr strstr strtok strtok_r strtok_s "
+    "strcmp strncmp strcasecmp strncasecmp strtol strtoul strtoll strtoull "
+    "atoi atol atoll sscanf sscanf_s".split()
 )
 _SHARED_MEM_OR_SLOT_VERBS = frozenset(
     "shmget shmat shmdt mmap munmap mremap pool slab slot ring".split()
@@ -320,11 +327,36 @@ def _classify_c_call(callee: str, extra_heap_callees: frozenset[str] | set[str] 
         tags.append("callback_reg")
     if callee in _RAW_MEM_WRITE_EXACT:
         tags.append("raw_mem_write")
+    if callee in _STR_CONSUME_EXACT:
+        tags.append("str_consume")
     if callee in _SHARED_MEM_OR_SLOT_VERBS or (words & _SHARED_MEM_OR_SLOT_VERBS):
         tags.append("shared_mem_or_slot")
     if _EARLY_EXIT_MACRO_RE.match(callee):
         tags.append("macro_exit_candidate")
     return tags
+
+
+def _cap_memory_anchors(
+    memory_anchors: list[dict[str, Any]],
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Keep all non-string_consume anchors first, filling remaining budget with string_consume in original order."""
+    if len(memory_anchors) <= limit:
+        return memory_anchors, False
+    non_str_count = sum(1 for anchor in memory_anchors if anchor.get("kind") != "string_consume")
+    str_budget = max(0, limit - non_str_count)
+    kept: list[dict[str, Any]] = []
+    non_str_kept = 0
+    str_kept = 0
+    for anchor in memory_anchors:
+        if anchor.get("kind") != "string_consume":
+            if non_str_kept < limit:
+                kept.append(anchor)
+                non_str_kept += 1
+        elif str_kept < str_budget:
+            kept.append(anchor)
+            str_kept += 1
+    return kept, True
 
 
 def _scan_c_cpp_ast(
@@ -694,6 +726,15 @@ def _scan_c_cpp_ast(
                     memory_anchors.append({
                         "anchor_id": _anchor_id("mem", repo_id, path, line_no, f"raw:{callee}"),
                         "kind": "raw_memory_op",
+                        "line": line_no,
+                        "function": fn_name,
+                        "symbol": callee,
+                        "snippet": snippet,
+                    })
+                if "str_consume" in tags:
+                    memory_anchors.append({
+                        "anchor_id": _anchor_id("mem", repo_id, path, line_no, f"str:{callee}"),
+                        "kind": "string_consume",
                         "line": line_no,
                         "function": fn_name,
                         "symbol": callee,
@@ -1096,12 +1137,13 @@ def _scan_c_cpp_ast(
             }
     shared_access_matrix = list(shared_by_sym.values())[:48]
 
+    capped_memory_anchors, memory_truncated = _cap_memory_anchors(memory_anchors, 200)
     truncated = {
         "error_slices": len(error_slices) > 280,
         "concurrency_anchors": len(concurrency_anchors) > 200,
         "resource_anchors": len(resource_anchors) > 360,
         "alloc_flow_slices": len(alloc_flow_slices) > 300,
-        "memory_anchors": len(memory_anchors) > 200,
+        "memory_anchors": memory_truncated,
     }
     return {
         "repo_id": repo_id,
@@ -1113,7 +1155,7 @@ def _scan_c_cpp_ast(
         "shared_access_matrix": shared_access_matrix,
         "resource_anchors": resource_anchors[:360],
         "alloc_flow_slices": alloc_flow_slices[:300],
-        "memory_anchors": memory_anchors[:200],
+        "memory_anchors": capped_memory_anchors,
         "truncated": {k: v for k, v in truncated.items() if v},
     }
 
@@ -1178,19 +1220,39 @@ def _scan_c_cpp_fallback(repo_id: str, path: str, lines: list[str]) -> dict[str,
                     "kind": "lock_acquire" if "lock" in tags else "lock_release",
                     "line": i, "function": None, "symbol": m.group(1), "snippet": stripped,
                 })
-            if "raw_mem_write" in tags or "shared_mem_or_slot" in tags:
+            if "raw_mem_write" in tags:
                 memory_anchors.append({
                     "anchor_id": _anchor_id("mem", repo_id, path, i, m.group(1)),
-                    "kind": "raw_memory_op" if "raw_mem_write" in tags else "shared_mem_or_slot_op",
+                    "kind": "raw_memory_op",
                     "line": i, "function": None, "symbol": m.group(1), "snippet": stripped,
                 })
+            if "str_consume" in tags:
+                memory_anchors.append({
+                    "anchor_id": _anchor_id("mem", repo_id, path, i, f"str:{m.group(1)}"),
+                    "kind": "string_consume",
+                    "line": i, "function": None, "symbol": m.group(1), "snippet": stripped,
+                })
+            if "shared_mem_or_slot" in tags and "raw_mem_write" not in tags:
+                memory_anchors.append({
+                    "anchor_id": _anchor_id("mem", repo_id, path, i, m.group(1)),
+                    "kind": "shared_mem_or_slot_op",
+                    "line": i, "function": None, "symbol": m.group(1), "snippet": stripped,
+                })
+    capped_memory_anchors, memory_truncated = _cap_memory_anchors(memory_anchors, 160)
+    truncated = {
+        "error_slices": len(error_slices) > 200,
+        "concurrency_anchors": len(concurrency_anchors) > 160,
+        "resource_anchors": len(resource_anchors) > 320,
+        "alloc_flow_slices": len(alloc_flow_slices) > 240,
+        "memory_anchors": memory_truncated,
+    }
     return {
         "repo_id": repo_id, "path": path, "language": "c_cpp", "parser": "regex_fallback",
         "error_slices": error_slices[:200], "concurrency_anchors": concurrency_anchors[:160],
         "shared_access_matrix": [], "resource_anchors": resource_anchors[:320],
         "alloc_flow_slices": alloc_flow_slices[:240],
-        "memory_anchors": memory_anchors[:160],
-        "truncated": {},
+        "memory_anchors": capped_memory_anchors,
+        "truncated": {k: v for k, v in truncated.items() if v},
     }
 
 
