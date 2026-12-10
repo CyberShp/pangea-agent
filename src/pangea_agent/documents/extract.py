@@ -139,10 +139,13 @@ def _extract_xlsx(path: Path, attachments_root: Path) -> DocumentExtraction:
     return DocumentExtraction(text="\n".join(blocks), attachments=attachments)
 
 
+TEXT_DOCUMENT_SUFFIXES = {".md", ".txt", ".py", ".sh", ".bash"}
+
+
 def extract_document(path: Path, attachments_root: Path) -> DocumentExtraction:
     """Extract text and image evidence without moving the source document."""
     suffix = path.suffix.lower()
-    if suffix in {".md", ".txt"}:
+    if suffix in TEXT_DOCUMENT_SUFFIXES:
         return _extract_text(path)
     if suffix == ".pdf":
         return _extract_pdf(path, attachments_root)

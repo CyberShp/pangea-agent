@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import threading
+from collections.abc import Sequence
 from contextlib import contextmanager
 from functools import wraps
 from uuid import uuid4
@@ -25,9 +26,56 @@ from pangea_agent.models.analysis import ActionState
 
 
 DOCUMENT_SUFFIXES = {".md", ".txt", ".pdf", ".docx", ".xlsx"}
+EXAMPLE_SCRIPT_SUFFIXES = {".py", ".sh", ".bash"}
+MERGEABLE_EXAMPLE_SUFFIXES = {".md", ".txt"} | EXAMPLE_SCRIPT_SUFFIXES
+_SCRIPT_LANGUAGES = {
+    ".py": "python",
+    ".sh": "shell",
+    ".bash": "bash",
+    ".md": "markdown",
+    ".txt": "text",
+}
 _MUTATION_LOCKS: dict[str, threading.RLock] = {}
 _MUTATION_LOCKS_GUARD = threading.Lock()
 _HELD_MUTATION_LOCKS = threading.local()
+
+
+def _allowed_suffixes(asset_type: AssetType) -> set[str]:
+    if asset_type == "coverage":
+        return {".xlsx", ".json"}
+    if asset_type == "test_case_example":
+        return DOCUMENT_SUFFIXES | EXAMPLE_SCRIPT_SUFFIXES
+    return DOCUMENT_SUFFIXES
+
+
+def _build_merged_example_bundle(entries: list[tuple[str, str, Path]]) -> str:
+    """Assemble deterministic merged text with explicit file boundaries for extraction."""
+    sections: list[str] = []
+    toc_lines: list[str] = []
+    total_lines = 0
+    total_files = len(entries)
+    for index, (original_name, stored_relpath, stored_path) in enumerate(entries, 1):
+        text = stored_path.read_text(encoding="utf-8", errors="replace")
+        line_count = len(text.splitlines())
+        total_lines += line_count
+        language = _SCRIPT_LANGUAGES.get(stored_path.suffix.lower(), "text")
+        toc_lines.append(
+            f"{index}. {original_name} ({language}, {line_count} lines, stored: {stored_relpath})"
+        )
+        body = text if text.endswith("\n") or text == "" else f"{text}\n"
+        sections.append(
+            f"=== SOURCE FILE [{index}/{total_files}]: {original_name} "
+            f"(lang={language}, lines=1..{line_count}) ===\n"
+            f"{body}"
+            f"=== END SOURCE FILE [{index}/{total_files}]: {original_name} ===\n"
+        )
+    header = (
+        f"# 合并示例用例资料合集（共 {total_files} 个文件，累计 {total_lines} 行）\n\n"
+        "## 包含文件清单\n"
+        + "\n".join(toc_lines)
+        + "\n\n"
+    )
+    return header + "\n".join(sections)
 
 
 @contextmanager
@@ -142,32 +190,78 @@ def load_asset(data_root: str, asset_id: str) -> AssetRecord:
 @_serialized_asset_import
 def import_asset(
     data_root: str,
-    source: str,
+    source: str | os.PathLike[str] | Sequence[str | os.PathLike[str]],
     asset_type: AssetType,
     title: str | None = None,
 ) -> AssetRecord:
-    source_path = Path(source)
-    if not source_path.is_file():
-        raise ValueError(f"资产来源不是文件：{source_path}")
-    if asset_type == "coverage":
-        if source_path.suffix.lower() not in {".xlsx", ".json"}:
-            raise ValueError("Coverage 支持 XLSX 或查询 combined JSON")
-        destination_root = Path(data_root) / "coverage"
+    if isinstance(source, (str, os.PathLike)):
+        source_paths = [Path(source)]
     else:
-        if source_path.suffix.lower() not in DOCUMENT_SUFFIXES:
-            raise ValueError(f"不支持的资料类型：{source_path.suffix or '<none>'}")
-        destination_root = Path(data_root) / "inbox"
+        source_paths = [Path(item) for item in source]
+    if not source_paths:
+        raise ValueError("至少需要提供一个资产文件")
+
+    for source_path in source_paths:
+        if not source_path.is_file():
+            raise ValueError(f"资产来源不是文件：{source_path}")
+
+    cleaned_title = title.strip() if isinstance(title, str) else ""
+    if len(source_paths) == 1:
+        source_path = source_paths[0]
+        if asset_type == "coverage":
+            if source_path.suffix.lower() not in _allowed_suffixes(asset_type):
+                raise ValueError("Coverage 支持 XLSX 或查询 combined JSON")
+            destination_root = Path(data_root) / "coverage"
+        else:
+            if source_path.suffix.lower() not in _allowed_suffixes(asset_type):
+                raise ValueError(f"不支持的资料类型：{source_path.suffix or '<none>'}")
+            destination_root = Path(data_root) / "inbox"
+
+        asset_id = _next_asset_id(data_root)
+        destination = destination_root / asset_id / source_path.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, destination)
+        now = _now()
+        record = AssetRecord(
+            asset_id=asset_id,
+            asset_type=asset_type,
+            title=cleaned_title or source_path.stem,
+            source_path=str(destination),
+            created_at=now,
+            updated_at=now,
+        )
+        _save_record(data_root, record)
+        return record
+
+    if asset_type != "test_case_example":
+        raise ValueError("多文件合并导入当前仅支持示例用例（test_case_example）")
+    for source_path in source_paths:
+        suffix = source_path.suffix.lower()
+        if suffix not in MERGEABLE_EXAMPLE_SUFFIXES:
+            raise ValueError(
+                f"多文件合一仅支持脚本与纯文本文件（.py/.sh/.bash/.md/.txt），不支持合并：{source_path.name}"
+            )
 
     asset_id = _next_asset_id(data_root)
-    destination = destination_root / asset_id / source_path.name
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source_path, destination)
+    asset_inbox = Path(data_root) / "inbox" / asset_id
+    sources_dir = asset_inbox / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    stored_entries: list[tuple[str, str, Path]] = []
+    for index, source_path in enumerate(source_paths, 1):
+        stored_name = f"{index:03d}-{source_path.name}"
+        stored_path = sources_dir / stored_name
+        shutil.copy2(source_path, stored_path)
+        stored_entries.append((source_path.name, f"sources/{stored_name}", stored_path))
+
+    bundle_path = asset_inbox / "merged-examples.md"
+    bundle_path.write_text(_build_merged_example_bundle(stored_entries), encoding="utf-8")
     now = _now()
+    default_title = f"{source_paths[0].stem} 等 {len(source_paths)} 个示例文件"
     record = AssetRecord(
         asset_id=asset_id,
         asset_type=asset_type,
-        title=title or source_path.stem,
-        source_path=str(destination),
+        title=cleaned_title or default_title,
+        source_path=str(bundle_path),
         created_at=now,
         updated_at=now,
     )

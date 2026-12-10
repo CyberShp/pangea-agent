@@ -109,7 +109,7 @@ def main() -> None:
     coverage_query.add_argument("--b-version", default="")
     asset_import = asset_commands.add_parser("import")
     asset_import.add_argument("--data-root", default="pangea-data")
-    asset_import.add_argument("--path", required=True)
+    asset_import.add_argument("--path", action="append", required=True)
     asset_import.add_argument(
         "--type",
         required=True,
@@ -563,7 +563,8 @@ def main() -> None:
                     "source": args.source, "b_version": args.b_version,
                 }))
             elif args.asset_command == "import":
-                result = import_asset(args.data_root, args.path, args.type, args.title)
+                source_arg = args.path[0] if len(args.path) == 1 else args.path
+                result = import_asset(args.data_root, source_arg, args.type, args.title)
                 print_success(result.model_dump(mode="json"))
             elif args.asset_command == "list":
                 print_success(list_assets(

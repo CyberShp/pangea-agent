@@ -34,4 +34,8 @@
 提取原文件中的示例用例，保留标题、适用模块、前置条件、操作步骤、预期结果及原文明确关联的问题。
 使用 `preconditions`、`steps`、`expected_results`、`applicable_modules`、`related_problems` 和
 `source_references`。缺失信息留空并在 warnings 中说明，不补造步骤或预期。
+当输入为 Python（`.py`）或 Shell（`.sh`/`.bash`）测试脚本，或包含多个 `=== SOURCE FILE [i/N]: <filename> ... ===` 边界的合集文件时：
+- 按文件清单逐一阅读脚本中的用例函数/测试流程、注释、命令调用、故障或环境构造以及断言校验，用黑盒可理解的语言提炼 `preconditions`、`steps` 和 `expected_results`，保留关键命令、参数或检查点；
+- 纯公共辅助函数或环境初始化代码不单独凑成用例条目，可在调用它们的示例用例中作为前置条件或步骤说明；
+- `source_references` 的 `path` 必须填写具体原脚本文件名（如 `test_failover.py`、`check_link.sh`），`location` 标注对应的函数/用例名与行号范围。
 示例用于表达测试方式、适用条件与环境；后续分析仍需核对当前源码和实际条件，不能据此宣称执行通过。
