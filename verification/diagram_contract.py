@@ -178,6 +178,10 @@ class DiagramContractChecks(unittest.TestCase):
         self.assertIn('"record_id": "rec-000001"', report)
         self.assertIn('"record_id": "rec-000002"', report)
         self.assertIn("call_graph.variables[0].writes", report)
+        self.assertIn(first, report)
+        self.assertNotIn('"result_path"', report)
+        self.assertNotIn(str(harness.root), report)
+        self.assertEqual(active_diagram_diagnostics(saved)[0]["result_path"], str(Path(task["result_path"]).resolve()))
         # Archived comparison projections remain readable, without scheduling.
         from history_review_fixture import saved_comparison
         review, reviewer = saved_comparison(harness)

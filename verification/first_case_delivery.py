@@ -71,6 +71,7 @@ class FirstCaseDelivery(unittest.TestCase):
                         if cursor is None:
                             break
                     self.assertIn("FIRST-CASE-DELIVERY", "".join(parts))
+                    self.assertIn("按步骤逐对象推演", "".join(parts))
                     body = pair[side]["body"]
                     saved = result_write(*args, expected_revision=0, records=[{"kind": "test_case", "body": body}])
                     first = read_result(opened["result_path"])

@@ -77,7 +77,7 @@ class BranchBehaviorContracts(unittest.TestCase):
             installed = root / "installed"
             shutil.copytree(RUBRICS, installed)
             names = ("scene_common_generation", "scene_common_review", "scene_branch",
-                     "scene_branch_review", "scene_flow", "scene_coverage")
+                     "scene_branch_review", "scene_flow", "scene_coverage", "scene_module")
             current = {name: (installed / f"{name}.md").read_bytes() for name in names}
             for name in names:
                 (installed / f"{name}.md").write_bytes(f"# Frozen prior rule: {name}\n".encode())

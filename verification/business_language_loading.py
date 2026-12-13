@@ -57,8 +57,8 @@ class BusinessLanguageLoading(unittest.TestCase):
                         role_names = {Path(path).stem for path in scene_rubric_paths(run, spec, role, [], language)}
                         self.assertFalse(role_names & BUSINESS_METHODS)
                         if role == "review":
-                            self.assertEqual(f"{language}_risk_methods" in role_names, scenario == "risk-analysis")
-                    self.assertEqual(f"{language}_risk_methods" in names, scenario == "risk-analysis")
+                            self.assertEqual(f"{language}_risk_v2" in role_names, scenario == "risk-analysis")
+                    self.assertEqual(f"{language}_risk_v2" in names, scenario == "risk-analysis")
                 # An absent language is not guessed from title, scenario or files.
                 untyped = scene_rubric_paths(run, spec, "analysis", [], None)
                 self.assertFalse({Path(path).stem for path in untyped} & BUSINESS_METHODS)

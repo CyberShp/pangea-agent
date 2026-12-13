@@ -39,9 +39,10 @@ def diagram_diagnostic_markdown(delivery: list[tuple[dict, Any]]) -> list[str]:
             record = records[warning["record_id"]]
             if record.kind != "flow":
                 continue
+            # Keep the local result path in the worker diagnostics only.
             lines.extend([f"### `{unit_id}` · `{record.record_id}` · 修订 `{record.created_revision}`", "",
                           _body_text({key: warning.get(key) for key in (
-                              "result_path", "action_id", "task_id", "record_id", "record_revision",
+                              "action_id", "task_id", "record_id", "record_revision",
                               "diagram", "field", "code", "classification", "severity", "message")}), ""])
     return lines
 

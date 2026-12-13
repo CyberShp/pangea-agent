@@ -103,7 +103,9 @@ class ObjectiveContracts(unittest.TestCase):
                 cases.append(NoteRecord(record_id=str(index), kind="test_case", created_revision=1, evidence=[], relates_to=[], supersedes=[],
                              body={"format_version": "behavior-test-case-v1", "title": f"Case {index}", "test_level": level,
                                    "purpose": "branch", "execution_readiness": readiness}))
-            records = [({"stage": "unit_analysis", "status": "accepted", "task": {"unit_id": "u"}}, SimpleNamespace(records=cases, warnings=[]))]
+            result = SimpleNamespace(records=cases, warnings=[],
+                                     binding=SimpleNamespace(action_id="run:analysis:u", task_id="worker-u"))
+            records = [({"stage": "unit_analysis", "status": "accepted", "task": {"unit_id": "u"}}, result)]
             for scenario, objective in (("module-analysis", "product-behavior"), ("module-analysis", "interface-contract"),
                                         ("risk-analysis", "product-behavior")):
                 scene = freeze_scene(Path(td) / scenario / objective, {"analysis_profile": "behavior-test-v2",

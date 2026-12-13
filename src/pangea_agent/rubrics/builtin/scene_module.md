@@ -2,6 +2,13 @@
 
 保留综合能力：完整主责业务行为、正常/分支/边界/异常传播/清理恢复用例；随阅读完成轻量风险识别；有真实Coverage时开展相关补测。不串行执行三套完整专项，不要求六维逐项或风险数量。
 先按scene_flow交付对象结构化业务流程，再设计用例。正常拒绝非法输入不是产品缺陷。
+
+从流程反查可验证的业务分支，随阅读落实到 test_case：
+- 固定同一操作，改变有依据的前驱状态或选择范围，区分受理时与实际生效后的结果。批量操作保留命中和未命中对象作对照。
+- 沿共同生效点检查相互影响的条件。若多个事件可同时待处理且有先后或优先级规则，构造能区分结果的交错，在同一轮触发并观察胜出的结果；分别测两个事件不能验证冲突。
+- 沿状态清除点检查恢复与复用。若支持重置或重新创建，先构造可观察的旧状态，执行恢复，再查询或复用并验证旧状态不再生效。只在 cleanup 调用不算验证。
+独立判据分别成例，等价输入用有明确预期的 variants。交付前从以上适用情形回查实际触发步骤和判据，补齐只在流程、风险或 summary 中提到的遗漏。只组合有证据的关联条件，缺少入口或观测能力时说明具体缺口，不臆造能力、不凑数量。
+
 有源码依据的失效风险单独保存kind=risk，包含risk_id/title/trigger/system_result/external_observation/exclusion_condition/source_evidence/linked_test_case_ids；格式版本按当前task.record_contracts，Analysis按已提供的冻结scene_common_generation样例提交。优先关联已有用例。确认无法从受支持业务入口触发时写不可达依据，由当前Analysis核实，不由Python判定。
 Coverage先读coverage_gaps和coverage_match_summary，区分无数据、未匹配、范围外和有效缺口。每个相关缺口在summary说明新增/补充/复用用例或具体执行缺口。新增补测purpose=coverage；已有branch/risk用例只补真实coverage_refs，不改标签造数量。
 当前Analysis随阅读与保存核对综合业务行为、有依据风险是否记录及关联、有效Coverage是否有去向；不等待额外审核，不要求风险非空、不推定未发现风险等于安全。
