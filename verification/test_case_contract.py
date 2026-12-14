@@ -12,7 +12,7 @@ from pangea_agent.analysis_scenarios import SCENES, freeze_scene, scene_spec
 from pangea_agent.cli.adapter_api import bind_action, settle_action
 from pangea_agent.cli.run_module_analysis import run_module_analysis
 from pangea_agent.cli.source_first_api import (
-    plan_write, result_read, result_repair, result_supersede, result_write,
+    input_read, plan_write, result_read, result_repair, result_supersede, result_write,
     validate_source_first_result, work_finish,
 )
 from pangea_agent.graph.result_store import (
@@ -175,6 +175,13 @@ class CaseWriteGraphChecks(unittest.TestCase):
 
     def progress(self):
         return read_json(self.run / "progress.json")
+
+    def test_module_first_page_keeps_risk_handoff_with_multi_object_checks(self):
+        page = input_read(*self.args, input_id="rubric_scene_module", max_chars=800)
+        self.assertIn("lightweight", page["text"])
+        self.assertIn("单独保存 kind=risk", page["text"])
+        self.assertIn("在生效当步恰好完成", page["text"])
+        self.assertIn("按最终名单重算命中数", page["text"])
 
     def test_rejected_batch_is_atomic_and_same_worker_can_correct_and_replay(self):
         first = result_write(*self.args, expected_revision=0, records=[{"kind": "note", "body": "已完成的有效分析"}])
