@@ -72,6 +72,8 @@ class FirstCaseDelivery(unittest.TestCase):
                             break
                     self.assertIn("FIRST-CASE-DELIVERY", "".join(parts))
                     self.assertIn("按步骤逐对象推演", "".join(parts))
+                    self.assertIn("假如恢复只返回成功", "".join(parts))
+                    self.assertIn("仅验证重新创建成功或初态正常不能排除残留", "".join(parts))
                     body = pair[side]["body"]
                     saved = result_write(*args, expected_revision=0, records=[{"kind": "test_case", "body": body}])
                     first = read_result(opened["result_path"])
