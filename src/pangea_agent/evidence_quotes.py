@@ -12,12 +12,11 @@ from pangea_agent.risk_schema import _SOURCE_REFERENCE
 
 
 def parse_source_ref(ref):
-    if not isinstance(ref, str) or not _SOURCE_REFERENCE.fullmatch(ref):
+    match = _SOURCE_REFERENCE.fullmatch(ref) if isinstance(ref, str) else None
+    if match is None:
         raise ValueError('ref 必须使用 repo_id:path:line 或 repo_id:path:line-line')
-    repo, rest = ref.split(':', 1)
-    path, interval = rest.rsplit(':', 1)
-    values = interval.split('-')
-    return repo, path, int(values[0]), int(values[-1])
+    repo, path, start, end = match.groups()
+    return repo, path, int(start), int(end or start)
 
 
 def normalize(text):

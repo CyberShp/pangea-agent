@@ -8,8 +8,16 @@ from pathlib import Path, PurePosixPath
 
 from pangea_agent.agent_io import read_json, write_json
 from pangea_agent.graph.workflow_store import run_directory
+from pangea_agent.repositories.resolver import resolve_repositories_from_contract
 
 POLICY = "repository-local-v1"
+RELATED_INSTRUCTIONS = (
+    "primary_repository 是唯一主分析仓；related_repositories 是本次可按需追查的关联源码仓，"
+    "不承担规划、覆盖率或修改责任。遇到共享对象、消息、注册回调或异步任务时，以真实标识为线索，"
+    "用 source-search 省略 repo_id 和 path 跨已选仓搜索，或按关联仓单独定位。"
+    "核对另一侧的对象身份、持有期限、排空或副本保护，不能仅凭同名推断关联。"
+    "在主仓单元中引用各自 repo_id:path:line 的依据，缺失一侧或未扫完就说明缺口。"
+)
 INSTRUCTIONS = (
     "本策略优先于既有rubric中的冻结目录读取限制；不改变主责、结果归属或审核策略。"
     "起始范围用于确定分析目标和单元主责；可通过绑定源码工具直接追查本次选中代码仓内的调用者、"
@@ -33,8 +41,9 @@ def freeze_investigation(state: dict, repositories: list[dict], incremental: dic
     if contract.get("source_investigation_policy") != POLICY:
         return
     run = resolve_path(run_directory(state))
-    selected = set(contract.get("repositories") or [contract.get("repository")])
-    roots = repositories
+    primary = contract.get("repositories") or [contract["repository"]]
+    related = contract.get("related_repositories") or []
+    selected = set(primary + related)
     parent = None
     if incremental:
         # Derivation preserves its parent's explicit policy; it never silently
@@ -49,15 +58,26 @@ def freeze_investigation(state: dict, repositories: list[dict], incremental: dic
             if source.get("policy") != POLICY:
                 raise ValueError("父 Run 源码调查策略缺失或损坏")
             roots = source["repositories"]
-    # A test-tool reference may be registered as an additional repository by
-    # input preparation. It is not a user-selected source investigation root.
-    roots = [r for r in roots if r["repo_id"] in selected]
+    # A test-tool selection alone never grants a repository-wide search.
+    # Related roots live only here, outside the inventory and ownership manifest.
+    if parent is None:
+        roots = [r for r in repositories if r["repo_id"] in primary]
+        if related:
+            roots.extend(resolve_repositories_from_contract({"repositories": related}, state["data_root"]))
     if {r["repo_id"] for r in roots} != selected:
         raise ValueError("源码调查根与本次选中代码仓不一致")
-    payload = {"policy": POLICY, "repositories": [
-        {"repo_id": r["repo_id"], "source_root": str(resolve_path(Path(r["source_root"])))}
-        for r in roots
-    ]}
+    entries = []
+    for item in roots:
+        # Preserve inherited paths verbatim. Resolving them again here could
+        # silently follow a repository that has since been redirected.
+        root = item["source_root"]
+        entry = {"repo_id": item["repo_id"], "source_root": root if parent else str(resolve_path(Path(root)))}
+        if item["repo_id"] in related:
+            entry["git"] = item["git"]
+        entries.append(entry)
+    payload = {"policy": POLICY, "repositories": entries}
+    if related:
+        payload.update(primary_repository=contract["repository"], related_repositories=related)
     write_json(run / "inputs/source-investigation.json", payload)
     if parent is not None:
         _inherit_supplemental(parent, run, selected)
@@ -108,6 +128,10 @@ def attach_investigation(run: Path, task: dict) -> None:
         raise ValueError("源码调查策略缺失或损坏")
     task["source_investigation_policy"] = POLICY
     task["source_investigation_instructions"] = INSTRUCTIONS
+    if contract.get("related_repositories"):
+        task["primary_repository"] = contract["repository"]
+        task["related_repositories"] = contract["related_repositories"]
+        task["source_investigation_instructions"] += RELATED_INSTRUCTIONS
     task.setdefault("inputs", []).append({
         "input_id": "source_investigation", "path": str(path),
         "label": "本次选中仓库的调查范围；主责仍由起始范围及单元决定",

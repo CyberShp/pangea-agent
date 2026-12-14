@@ -72,6 +72,10 @@ def roots(run_dir, task):
         result[repo] = root
     if not result:
         raise error("本次分析没有已选代码仓库")
+    if task.get("related_repositories"):
+        expected = {task["primary_repository"], *task["related_repositories"]}
+        if result.keys() != expected:
+            raise error("调查仓库与任务选择不一致")
     return result
 
 
@@ -167,6 +171,20 @@ def supplemental_index(run_dir):
     return result
 
 
+def _directory_names(live, frozen, repo, relative, failures):
+    # A saved directory contains only previously captured evidence. Never
+    # present it as a complete checkout when the live directory has gone.
+    names = set()
+    if frozen is not None and long_path(frozen).is_dir():
+        names.update(child.name for child in iterdir_paths(frozen))
+        if not long_path(live).is_dir():
+            failures.append({"repo_id": repo, "path": relative,
+                             "error": "现场目录缺失，仅可查看已保存的源码，未覆盖完整目录"})
+            return names
+    names.update(child.name for child in iterdir_paths(live))
+    return names
+
+
 def list_index(binding, run_dir, task, repo_id, path, cursor, page_size, view, page_token, max_chars):
     """Shallow navigation; listing names does not snapshot or parse every file."""
     selected = roots(run_dir, task)
@@ -179,7 +197,9 @@ def list_index(binding, run_dir, task, repo_id, path, cursor, page_size, view, p
         relative = relative_path(path or ".")
         source = inside(selected[repo_id], relative)
         saved = saved_path(run_dir, repo_id, relative)
-        if long_path(saved).is_file() or long_path(source).is_file():
+        related = repo_id in (task.get("related_repositories") or ())
+        saved_dir = saved if related and long_path(saved).is_dir() else None
+        if long_path(saved).is_file() or (saved_dir is None and long_path(source).is_file()):
             materialize(run_dir, task, repo_id, relative, binding.action_id)
             from .on_demand import ensure_file_index, detail_path
             ensure_file_index(run_dir, repo_id, relative, run_dir / "inputs" / "source" / repo_id)
@@ -204,12 +224,16 @@ def list_index(binding, run_dir, task, repo_id, path, cursor, page_size, view, p
         else:
             mode = "files"
             try:
-                for child in sorted(iterdir_paths(source), key=lambda p: p.name):
-                    rel = child.relative_to(selected[repo_id]).as_posix()
-                    if child.name == ".git":
+                for name in sorted(_directory_names(source, saved_dir, repo_id, relative, failures)):
+                    rel = (source / name).relative_to(selected[repo_id]).as_posix()
+                    if name == ".git":
                         continue
                     try:
                         resolved = inside(selected[repo_id], rel)
+                        if saved_dir is not None:
+                            saved_child = saved_path(run_dir, repo_id, rel)
+                            if long_path(saved_child).exists():
+                                resolved = saved_child
                         kind = "directory" if long_path(resolved).is_dir() else "file"
                         entries.append({"item_type": kind, "value": {
                             "repo_id": repo_id, "path": rel, "entry_type": kind,
@@ -244,6 +268,7 @@ def search(binding, run_dir, task, query, repo_id, path, cursor, page_size, view
     if view == "compact" and (not isinstance(max_chars, int) or not 1000 <= max_chars <= 24000):
         raise error("compact max_chars 必须在 1000 到 24000 之间")
     selected = roots(run_dir, task)
+    related = set(task.get("related_repositories") or ())
     from .source_access import _allowed_paths
     initial_paths = _allowed_paths({}, read_json(run_dir / "inputs/source-manifest.json"))
     if repo_id and repo_id not in selected:
@@ -269,40 +294,44 @@ def search(binding, run_dir, task, query, repo_id, path, cursor, page_size, view
             batch = state.pop("batch")
             return compact_search_page(cache, context, state, batch["metadata"], batch["items"], batch["token"], max_chars)
     else:
-        state = {"pending": [[r, relative, 0] for r in reversed(list(selected)) if not repo_id or r == repo_id],
-                 "visited": [], "scanned_files": 0, "returned_hits": 0}
+        state = {"visited": [], "scanned_files": 0, "returned_hits": 0}
+        if related and repo_id is None:
+            # Keep DFS order inside each repository, rotating roots across pages.
+            state["repo_stacks"] = {r: [[r, relative, 0]] for r in selected}
+            state["pending"] = list(reversed(selected))
+        else:
+            state["pending"] = [[r, relative, 0] for r in reversed(selected) if not repo_id or r == repo_id]
+    # Existing cursors and single-repository queries use one flat stack.
+    stacks = state.get("repo_stacks")
+    pending = state["pending"]
     hits, failures, skipped = [], [], []
     start = time.monotonic()
     scanned = 0
     budget = 0
     limit = min(page_size, max(1, (max_chars - 1500) // 700)) if view == "compact" else page_size
-    while state["pending"] and len(hits) < limit and scanned < SCAN_FILES and time.monotonic() - start < SCAN_SECONDS:
-        repo, rel, line_offset = state["pending"].pop()
+    while pending and len(hits) < limit and scanned < SCAN_FILES and time.monotonic() - start < SCAN_SECONDS:
+        stack = stacks[pending.pop()] if stacks is not None else pending
+        repo, rel, line_offset = stack.pop()
         root = selected[repo]
         try:
             live = inside(root, rel)
             frozen = saved_path(run_dir, repo, rel)
             if (repo, rel) in initial_paths and not long_path(frozen).is_file():
                 raise error("初始冻结源码缺失，不允许以现场文件替换")
-            current = frozen if long_path(frozen).is_file() else live
+            use_saved = long_path(frozen).is_file() or (repo in related and long_path(frozen).is_dir())
+            current = frozen if use_saved else live
             if long_path(current).is_dir():
                 canonical = f"{repo}:{live}"
                 if canonical in state["visited"]:
                     skipped.append({"repo_id": repo, "path": rel, "reason": "directory_already_visited"})
                     continue
                 state["visited"].append(canonical)
-                names = set()
-                # Saved directories contain only evidence already used, not
-                # the complete repository. Merge names without replacing saved
-                # file contents with live contents.
-                for directory in (live, frozen):
-                    if long_path(directory).is_dir():
-                        names.update(child.name for child in iterdir_paths(directory))
+                names = _directory_names(live, frozen, repo, rel, failures)
                 for name in sorted(names, reverse=True):
                     if name == ".git":
                         continue
                     child_rel = (PurePosixPath(rel) / name).as_posix()
-                    state["pending"].append([repo, child_rel, 0])
+                    stack.append([repo, child_rel, 0])
                 continue
             if not long_path(current).is_file():
                 raise error("文件不存在或不是普通文件")
@@ -321,6 +350,10 @@ def search(binding, run_dir, task, query, repo_id, path, cursor, page_size, view
                 continue
             saved = materialize(run_dir, task, repo, rel, binding.action_id)
             lines = long_path(saved).read_text(encoding="utf-8", errors="replace").splitlines()
+            # A single file with many hits should also yield to other repositories.
+            stop_at = limit
+            if stacks is not None and pending:
+                stop_at = min(limit, len(hits) + max(1, limit // (len(pending) + 1)))
             for i in range(line_offset, len(lines)):
                 line = lines[i]
                 if query not in line:
@@ -331,12 +364,15 @@ def search(binding, run_dir, task, query, repo_id, path, cursor, page_size, view
                          "evidence_handle": f"{repo}:{rel}:{i + 1}-{i + 1}", "region_ids": []}
                 hits.append(value)
                 budget += len(json.dumps(value, ensure_ascii=False))
-                if len(hits) >= limit or (view == "compact" and budget >= max_chars - 1800):
+                if len(hits) >= stop_at or (view == "compact" and budget >= max_chars - 1800):
                     if i + 1 < len(lines):
-                        state["pending"].append([repo, rel, i + 1])
+                        stack.append([repo, rel, i + 1])
                     break
         except (OSError, ValueError) as exc:
             failures.append({"repo_id": repo, "path": rel, "error": str(exc)})
+        finally:
+            if stacks is not None and stack:
+                pending.insert(0, repo)
         if len(failures) + len(skipped) >= 30:
             break
     state["returned_hits"] += len(hits)

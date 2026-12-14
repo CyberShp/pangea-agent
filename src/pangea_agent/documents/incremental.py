@@ -110,6 +110,8 @@ def derivation_options(data_root: str, run_id: str) -> dict:
         base.update(workflow_version=contract.get("workflow_version"), repository=contract.get("repository"),
                     repositories=contract.get("repositories", []), lifecycle_status=progress.get("lifecycle_status"),
                     quality_status=progress.get("quality_status"))
+        if contract.get("related_repositories"):
+            base["related_repositories"] = contract["related_repositories"]
     except (OSError, ValueError, TypeError):
         pass
     try:
@@ -122,7 +124,7 @@ def derivation_options(data_root: str, run_id: str) -> dict:
             "units": plan.get("units", []), "records": _records(entries)}
 
 
-def _changed_keys(request: dict, repo_ids: set[str]) -> list[tuple[str, str]]:
+def _changed_keys(request: dict, repo_ids: set[str], related: list[str]) -> list[tuple[str, str]]:
     result = []
     for raw in request["changed_paths"]:
         value = raw.replace("\\", "/")
@@ -132,6 +134,8 @@ def _changed_keys(request: dict, repo_ids: set[str]) -> list[tuple[str, str]]:
             repo, relative = next(iter(repo_ids)), value
         else:
             raise ValueError("多仓文件变更必须使用 repo_id:path")
+        if repo in related:
+            raise ValueError(f"关联源码仓仅供调查，不能作为主仓变更文件：{raw}")
         if (repo not in repo_ids or not relative or PurePosixPath(relative).is_absolute()
                 or PureWindowsPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts):
             raise ValueError(f"changed_paths 必须是仓库内相对文件路径：{raw}")
@@ -154,6 +158,11 @@ def prepare_incremental(state: dict) -> dict | None:
     current_repos = set(state["task_contract"].get("repositories") or [state["task_contract"].get("repository")])
     if repo_ids != current_repos:
         raise ValueError("增量分析必须沿用父 Run 的仓库身份")
+    related = contract.get("related_repositories") or []
+    if related != (state["task_contract"].get("related_repositories") or []):
+        raise ValueError("增量分析必须沿用父 Run 的关联源码仓")
+    # Changed files become owned inputs. Unqualified paths still refer to the primary repository.
+    changed = _changed_keys(request, repo_ids, related)
     units = {unit["unit_id"] for unit in plan.get("units", [])}
     if not set(request["selected_unit_ids"]).issubset(units):
         raise ValueError("选中的单元不属于父 Run 冻结计划")
@@ -206,7 +215,6 @@ def prepare_incremental(state: dict) -> dict | None:
                 "applicability": "requires_agent_revalidation", "coverage_policy": "parent-frozen-historical",
                 "historical_paths_are_provenance_only": True}
     write_json(root / "baseline.json", metadata)
-    changed = _changed_keys(request, repo_ids)
     for index, key in enumerate(changed, 1):
         if key in sources:
             target = root / f"before-{index:04d}.txt"

@@ -79,6 +79,8 @@ class TaskContract(BaseModel):
     mode: Literal["module_analysis", "mr_analysis"] = "module_analysis"
     repository: str | None = None
     repositories: list[str] = Field(default_factory=list)
+    # Omit this key on existing single-repository Runs, including after resume.
+    related_repositories: list[str] | None = None
     target: str
     source_scope: list[str] = Field(default_factory=list)
     expected_scope_revision: str | None = None
@@ -107,8 +109,25 @@ class TaskContract(BaseModel):
         return [item.strip() if isinstance(item, str) else item for item in value
                 if not isinstance(item, str) or item.strip()]
 
+    @field_validator("related_repositories")
+    @classmethod
+    def validate_related_repositories(cls, value: list[str] | None) -> list[str] | None:
+        if not value:
+            return None
+        if any(not repo or repo.strip() != repo or repo in {".", ".."}
+               or any(c in repo for c in "/\\:\0") for repo in value):
+            raise ValueError("关联源码仓必须使用已登记的仓库名")
+        if len(value) != len(set(value)):
+            raise ValueError("关联源码仓不能重复")
+        return value
+
     @model_validator(mode="after")
     def validate_mode(self) -> "TaskContract":
+        if self.related_repositories:
+            if not self.repository or self.repositories or self.repository in self.related_repositories:
+                raise ValueError("关联源码仓需要单个主仓，且不能包含主仓")
+            if self.analysis_profile != "behavior-test-v2" or self.source_investigation_policy != "repository-local-v1":
+                raise ValueError("关联源码仓仅支持 behavior-test-v2 和 repository-local-v1")
         if self.source_investigation_policy and self.workflow_version != "source-first-v1":
             raise ValueError("仓内调查仅支持 source-first-v1")
         if self.test_tool_sources and self.workflow_version != "source-first-v1":

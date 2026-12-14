@@ -6,7 +6,6 @@ risk is real, never forces non-zero risk counts, and never auto-mutates content.
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from pangea_agent.risk_schema import _SOURCE_REFERENCE
@@ -169,15 +168,12 @@ def format_v2_gate_errors(kind: str, offset: int, errors: list[str]) -> str:
     return "\n".join(lines)
 
 
-_SOURCE_SPAN_RE = re.compile(r"^([^:\s]+):([^\r\n]+):([1-9]\d*)(?:-([1-9]\d*))?$")
-
-
 def _parse_site_spans(refs: list[Any]) -> dict[tuple[str, str], list[tuple[int, int]]]:
     spans: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for ref in refs:
         if not isinstance(ref, str):
             continue
-        m = _SOURCE_SPAN_RE.fullmatch(ref.strip())
+        m = _SOURCE_REFERENCE.fullmatch(ref.strip())
         if not m:
             continue
         repo_id, raw_path, start_s, end_s = m.groups()

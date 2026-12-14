@@ -13,7 +13,7 @@ from pangea_agent.agent_io import read_json, write_json
 from pangea_agent.cli.run_module_analysis import derive_run, resume_module_analysis, run_module_analysis
 from pangea_agent.cli.public_api import stop_run, run_detail
 from pangea_agent.cli.adapter_api import bind_action
-from pangea_agent.cli.source_first_api import input_read
+from pangea_agent.cli.source_first_api import input_read, source_read, source_search
 from pangea_agent.documents.incremental import derivation_options, attach_incremental_inputs
 from pangea_agent.graph.nodes.source_first import _make_analysis_actions
 from pangea_agent.graph.result_store import read_result
@@ -124,6 +124,85 @@ class IncrementalSmoke(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "相对文件路径"):
             self.derive("changed-files", changed_paths=["../outside.c"])
         self.assertEqual(before, fingerprint(self.parent))
+
+    def investigation_contract(self):
+        return {"data_root": str(self.root), "repository": "demo", "target": "Power",
+                "source_scope": ["src"], "analysis_profile": "behavior-test-v2",
+                "analysis_settings": {"scenario": "module-analysis", "mode": "speed"},
+                "source_investigation_policy": "repository-local-v1"}
+
+    def test_related_evidence_is_inherited_only_for_supplements(self):
+        root = str(self.root)
+        log = self.root / "repositories/logs/collector/job.c"
+        log.parent.mkdir(parents=True)
+        log.write_text("int original_job(void);\n")
+        request = self.root / "related.json"
+        write_json(request, {**self.investigation_contract(), "related_repositories": ["logs"]})
+
+        def planner(created):
+            binding = (root, created["run_id"], created["agent_actions"][0]["action_id"], "planner")
+            bind_action(*binding)
+            return binding
+
+        def read_job(created):
+            return source_read(*planner(created), repo_id="logs", path="collector/job.c")["text"]
+
+        parent = run_module_analysis(str(request))
+        self.assertIn("original_job", read_job(parent))
+        parent_id = parent["run_id"]
+        stop_run(root, parent_id)
+        self.assertEqual(derivation_options(root, parent_id)["related_repositories"], ["logs"])
+        log.write_text("int current_job(void);\n")
+        for mode, expected in (("supplement", "original_job"), ("changed-files", "current_job")):
+            with self.subTest(mode=mode):
+                write_json(request, {"mode": mode, "instruction": "Recheck collection",
+                                     "changed_paths": ["src/changed.c"] if mode == "changed-files" else []})
+                child = derive_run(root, parent_id, str(request))
+                inputs = self.root / "runs" / child["run_id"] / "inputs"
+                self.assertEqual(read_json(inputs / "task-contract.json")["related_repositories"], ["logs"])
+                task = read_json(Path(child["agent_actions"][0]["task_path"]))
+                self.assertEqual({f["repo_id"] for f in task["owned_scope_paths"]}, {"demo"})
+                self.assertEqual((inputs / "source/logs/collector/job.c").exists(), mode == "supplement")
+                self.assertIn(expected, read_job(child))
+        write_json(request, {"mode": "changed-files", "changed_paths": ["logs:collector/job.c"]})
+        with self.assertRaisesRegex(ValueError, "关联源码仓"):
+            derive_run(root, parent_id, str(request))
+        # A supplement can still reuse saved evidence without the live checkout.
+        (self.root / "repositories/logs").rename(self.root / "removed-logs")
+        write_json(request, {"mode": "supplement", "instruction": "Recheck collection"})
+        binding = planner(derive_run(root, parent_id, str(request)))
+        found = source_search(*binding, query="original_job")
+        self.assertEqual([hit["evidence_handle"] for hit in found["hits"]], ["logs:collector/job.c:1-1"])
+        self.assertTrue(any(f["repo_id"] == "logs" for f in found["failures"]))
+        self.assertIn("original_job", source_read(*binding, repo_id="logs", path="collector/job.c")["text"])
+        write_json(request, {"mode": "changed-files", "changed_paths": ["src/changed.c"]})
+        with self.assertRaisesRegex(ValueError, "logs"):
+            derive_run(root, parent_id, str(request))
+
+    def test_incremental_cannot_add_related_repository_to_old_scope(self):
+        (self.root / "repositories/logs").mkdir()
+        request = self.root / "initial.json"
+        contract = self.investigation_contract()
+        write_json(request, contract)
+        parent_id = run_module_analysis(str(request))["run_id"]
+        stop_run(str(self.root), parent_id)
+        frozen = self.root / "runs" / parent_id / "inputs/task-contract.json"
+        before = frozen.read_bytes()
+        self.assertNotIn("related_repositories", read_json(frozen))
+        self.assertNotIn("related_repositories", derivation_options(str(self.root), parent_id))
+        for mode in ("supplement", "changed-files"):
+            incremental = {"parent_run_id": parent_id, "mode": mode, "instruction": "Recheck",
+                           "changed_paths": ["src/changed.c"] if mode == "changed-files" else []}
+            write_json(request, incremental)
+            child = derive_run(str(self.root), parent_id, str(request))
+            inputs = self.root / "runs" / child["run_id"] / "inputs"
+            self.assertNotIn("related_repositories", read_json(inputs / "task-contract.json"))
+            roots = read_json(inputs / "source-investigation.json")["repositories"]
+            self.assertEqual([r["repo_id"] for r in roots], ["demo"])
+            write_json(request, {**contract, "related_repositories": ["logs"], "incremental_request": incremental})
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "关联源码仓|related_repositories"):
+                run_module_analysis(str(request))
+        self.assertEqual(frozen.read_bytes(), before)
 
     def test_unavailable_parent_snapshots_and_running_parent_are_explicit(self):
         progress = read_json(self.parent / "progress.json")

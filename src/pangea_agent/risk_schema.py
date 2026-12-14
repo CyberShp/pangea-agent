@@ -12,7 +12,9 @@ REQUIRED_FIELDS = (
     "external_observation", "exclusion_condition", "source_evidence",
 )
 REFERENCE_FIELDS = ("linked_test_case_ids",)
-_SOURCE_REFERENCE = re.compile(r"^[^:\s]+:[^\r\n]+:[1-9]\d*(?:-[1-9]\d*)?$")
+# Repository names may contain spaces. Keep parsing identical for evidence
+# validation, quotation checks and blueprint site matching.
+_SOURCE_REFERENCE = re.compile(r"^([^:\s]+(?: +[^:\s]+)*):([^\r\n]+):([1-9]\d*)(?:-([1-9]\d*))?$")
 _FORBIDDEN = {
     "risk": "直接写风险对象，不要外套 risk",
     "body": "把正文分别写入 trigger、system_result、external_observation、exclusion_condition",

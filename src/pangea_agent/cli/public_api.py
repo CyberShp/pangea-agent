@@ -46,7 +46,7 @@ def system_capabilities(data_root: str) -> dict:
         "workflow_versions": ["legacy-v1", "source-first-v1"],
         "source_first": {
             "version": "source-first-v1",
-            "contract_fields": ["source_investigation_policy", "analysis_settings", "runtime_provenance", "analysis_profile", "asset_revisions", "incremental_request", "flow_baseline", "model_settings", "expected_scope_revision", "test_tool_sources", "expected_test_tool_revision"],
+            "contract_fields": ["source_investigation_policy", "related_repositories", "analysis_settings", "runtime_provenance", "analysis_profile", "asset_revisions", "incremental_request", "flow_baseline", "model_settings", "expected_scope_revision", "test_tool_sources", "expected_test_tool_revision"],
             "flow_stability": {"format_version": "flow-stability-v1", "baseline": "explicit-run-and-version", "comparison_stage_only": True},
             "incremental_analysis": {"modes": ["supplement", "changed-files"], "parent_results": "reference-only", "independent_child_run": True},
             "execution_recovery": {"execution_view": "pangea-execution-view-v1", "host_quiescent_resume": True, "execution_ids": True},
@@ -105,7 +105,15 @@ def system_capabilities(data_root: str) -> dict:
     }
 
 
-def _run_summary(run_dir: Path) -> dict:
+def _run_summary(run_dir: Path, contract: dict | None = None) -> dict:
+    if contract is None:
+        contract_path = run_dir / "inputs" / "task-contract.json"
+        # Keep other Runs visible if an older contract cannot be read. Detail
+        # and execution still validate their own authoritative contract.
+        try:
+            contract = read_json(contract_path) if contract_path.is_file() else {}
+        except (OSError, ValueError):
+            contract = {}
     progress_path = run_dir / "progress.json"
     progress = read_json(progress_path) if progress_path.is_file() else {}
     phase = str(progress.get("phase") or progress.get("stage") or "UNKNOWN")
@@ -143,6 +151,7 @@ def _run_summary(run_dir: Path) -> dict:
     )
     return {
         "run_id": run_dir.name,
+        **({"related_repositories": contract["related_repositories"]} if isinstance(contract, dict) and contract.get("related_repositories") else {}),
         "workflow_version": progress.get("workflow_version"),
         "lifecycle_status": lifecycle_status,
         "phase": phase,
@@ -184,13 +193,13 @@ def run_detail(data_root: str, run_id: str) -> dict:
     run_dir = Path(data_root) / "runs" / run_id
     if not run_dir.is_dir():
         raise ValueError(f"Run 不存在：{run_id}")
-    summary = _run_summary(run_dir)
+    contract_path = run_dir / "inputs" / "task-contract.json"
+    contract = read_json(contract_path) if contract_path.is_file() else {}
+    summary = _run_summary(run_dir, contract)
     progress_path = run_dir / "progress.json"
     summary["progress"] = read_json(progress_path) if progress_path.is_file() else None
     summary["execution_metrics"] = summarize_execution(summary["progress"] or {})
     summary["execution_view"] = execution_view(run_dir, summary["progress"] or {})
-    contract_path = run_dir / "inputs" / "task-contract.json"
-    contract = read_json(contract_path) if contract_path.is_file() else {}
     summary["incremental_request"] = contract.get("incremental_request")
     if summary["incremental_request"]:
         changes_path = run_dir / "inputs" / "incremental" / "changes.json"

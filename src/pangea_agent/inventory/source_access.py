@@ -197,6 +197,7 @@ def compact_task_view(task: dict[str, Any]) -> dict[str, Any]:
     # Preserve small execution context before arbitrary metadata. Large values
     # still use the same bound paging contract, without semantic summarization.
     execution_context = ("analysis_settings", "target", "focus", "title", "purpose",
+                         "primary_repository", "related_repositories",
                          "test_tool_reference_paths", "owned_regions", "context_regions",
                          "rubric_paths", "inputs")
     for key in sorted(task, key=lambda name: (0 if name in identities else
@@ -714,13 +715,17 @@ def _read_frozen_file(
         source.relative_to(root)
     except ValueError as exc:
         raise SourceAccessError(f"源码路径越过冻结 repository 边界：{repo_id}:{path}") from exc
+    return source, _read_saved_lines(source, repo_id, path)
+
+
+def _read_saved_lines(source: Path, repo_id: str, path: str) -> list[str]:
     if not long_path(source).is_file():
         raise SourceAccessError(f"冻结源码文件不存在：{repo_id}:{path}")
     try:
         lines = long_path(source).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as exc:
         raise SourceAccessError(f"冻结源码不可读取：{source}") from exc
-    return source, lines
+    return lines
 
 
 def source_read(
@@ -775,11 +780,17 @@ def source_read(
     if not path:
         raise SourceAccessError("source_read 需要 path 或 region_id")
     path = _normal_path(path)
-    if repository_source.enabled(task) and not _file_allowed(repo_id, path, allowed):
-        repository_source.materialize(run_dir, task, repo_id, path, action_id)
-    elif not _file_allowed(repo_id, path, allowed):
+    # Planner can pass a saved related file as context. It still belongs to
+    # the supplemental store and must go through its integrity check.
+    if _file_allowed(repo_id, path, allowed) and (
+        repo_id not in (task.get("related_repositories") or []) or (repo_id, path) in _allowed_paths({}, manifest)
+    ):
+        _, lines = _read_frozen_file(_repositories(run_dir, manifest), repo_id, path)
+    elif repository_source.enabled(task):
+        saved = repository_source.materialize(run_dir, task, repo_id, path, action_id)
+        lines = _read_saved_lines(saved, repo_id, path)
+    else:
         raise SourceAccessError(f"源码读取越出当前 task scope：{repo_id}:{path}")
-    _, lines = _read_frozen_file(_repositories(run_dir, manifest), repo_id, path)
     start = 1 if line_start is None else int(line_start)
     end = len(lines) if line_end is None else int(line_end)
     if start < 1 or end < start:

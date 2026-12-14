@@ -23,6 +23,7 @@ from pangea_agent.documents.incremental import (
     prepare_incremental, incremental_assets, finish_incremental, attach_incremental_inputs,
 )
 from pangea_agent.flow_stability import freeze_flow_inputs, attach_flow_comparison, attach_flow_stability_input
+from pangea_agent.fs_paths import long_path
 from pangea_agent.graph.result_store import active_records, copy_result_for_closure, initialize_result, read_result
 from pangea_agent.graph.state import PangeaState
 from pangea_agent.graph.workflow_store import (
@@ -684,6 +685,7 @@ def _unit_paths(unit: dict, lookup: dict[str, dict]) -> tuple[list[dict], list[d
 def _unit_context_files(
     unit: dict,
     all_paths: list[dict[str, str]],
+    related_files: set[tuple[str, str]] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Resolve only planner-selected files already present in frozen scope."""
 
@@ -705,6 +707,10 @@ def _unit_context_files(
         if ":" in value:
             repo_id, path = value.split(":", 1)
             item = available.get((repo_id, path))
+            # A supplemental reference must name its repository. A bare
+            # filename keeps the original scope's meaning even on collisions.
+            if item is None and related_files and (repo_id, path) in related_files:
+                item = {"repo_id": repo_id, "path": path}
             if item is not None:
                 matches = [item]
         else:
@@ -753,6 +759,14 @@ def _make_analysis_actions(state: PangeaState, progress: WorkflowProgress, units
     source_index_path = plan_task["source_index_path"]
     manifest = read_json(Path(source_manifest_path))
     all_paths = _all_scope_paths(manifest.get("scope_expansion", {}))
+    related = set(plan_task.get("related_repositories") or [])
+    related_files = set()
+    supplemental = run_directory(state) / "inputs/source-supplemental.json"
+    if related and long_path(supplemental).is_file():
+        related_files = {
+            (entry["repo_id"], entry["path"])
+            for entry in read_json(supplemental)["files"] if entry["repo_id"] in related
+        }
     # Reference choices belong to this unit's Planner, not the Run-wide union.
     required_direct_context_files = (
         [] if plan_task.get("context_budget", {}).get("policy") in {"automatic-references-v1", "on-demand-v1"}
@@ -792,7 +806,7 @@ def _make_analysis_actions(state: PangeaState, progress: WorkflowProgress, units
             ])),
         }
         context_files, unresolved_context_files = _unit_context_files(
-            context_file_request, all_paths
+            context_file_request, all_paths, related_files
         )
         allowed = []
         seen: set[tuple[str, str]] = set()
