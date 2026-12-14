@@ -287,6 +287,11 @@ def search(binding, run_dir, task, query, repo_id, path, cursor, page_size, view
         if not re_token(token):
             raise error("无效仓内搜索游标")
         checkpoint = read_json(cache / (token + ".json"))
+        if view == "compact":
+            # read-batch apportions the output budget per call. Keep the
+            # original token context for in-progress fragments, but size
+            # this response with the caller's current max_chars.
+            context["max_chars"] = checkpoint["context"]["max_chars"]
         if checkpoint["context"] != context:
             raise error("搜索游标不属于当前任务、查询或分页参数")
         state = checkpoint["state"]

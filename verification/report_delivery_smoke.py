@@ -61,6 +61,23 @@ assert "未声明可读取的主路径" in "\n".join(_flow_body(_FlowEntry("u",f
 
 case = {"format_version":"behavior-test-case-v1","case_id":"C-1","title":"不同配置建链","test_level":"business_blackbox","purpose":"branch","execution_readiness":"ready",
         "steps":[{"action":"配置主机后连接","expected":"连接成功"}],"variants":[{"variant_id":"V-256","input":"sha256 + ffdhe2048","expected":"成功"},{"variant_id":"V-384","input":"sha384 + ffdhe3072","expected":"成功"},"unusual variant retained"]}
+assert "逐笔核对业务返回" not in _record_markdown(record("case", "test_case", case))
+assert "按步骤核对请求状态" not in _record_markdown(record("case", "test_case", case))
+paired = copy.deepcopy(case)
+paired["steps"][0]["request_states"] = [{"request_id": "007", "status": "pending"},
+                                        {"request_id": "008", "status": "cancelled"}]
+paired["steps"].append({
+    "action": "按编号分别查询两单", "expected": "首单返回零，第二单返回九",
+    "request_returns": [{"request_id": "007", "expected": "0", "wrong_examples": ["9"]},
+                        {"request_id": "7", "expected": "9", "wrong_examples": ["0"]}],
+})
+paired_text = _record_markdown(record("paired", "test_case", paired))
+assert "| 2 | 007 | 0 | 9 |" in paired_text and "| 2 | 7 | 9 | 0 |" in paired_text
+assert "| 1 | 007 | 等待，无返回值 |" in paired_text and "| 1 | 008 | 已取消，无返回值 |" in paired_text
+paired_html = _html(paired_text)
+assert "按步骤核对请求状态" in paired_html and "等待，无返回值" in paired_html and "已取消，无返回值" in paired_html
+for value in ("按编号分别查询两单", "首单返回零，第二单返回九", "正确返回", "错误示例（不能通过）", "007"):
+    assert value in paired_html, value
 ledger = {"format_version":"behavior-coverage-v1","unit_id":"u","scope":"连接模块","combination_strategy":"依赖组合","unresolved_dependencies":[],
           "extra":{"unrecognized":"must remain ``` literal"},"items":[
             {"item_id":"i1","operation":"连接","conditions":["sha256"],"constraints":[],"expected_behavior":"成功","source_evidence":["repo:a.c:20"],"case_refs":[{"case_id":"C-1","variant_id":"V-256"}],"status":"designed","reason":"已关联"},

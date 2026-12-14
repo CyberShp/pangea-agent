@@ -545,6 +545,35 @@ def _case_markdown(
         ])
     else:
         lines.append("- 未提供可执行步骤。")
+    states = []
+    returns = []
+    for index, step in enumerate(steps, 1):
+        for item in _items(step.get("request_states")):
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "")
+            label = {"pending": "等待，无返回值", "cancelled": "已取消，无返回值"}.get(status, status)
+            states.append(f"| {index} | {_markdown_cell(item.get('request_id'))} | {_markdown_cell(label)} |")
+        for item in _items(step.get("request_returns")):
+            if not isinstance(item, dict):
+                continue
+            examples = "、".join(_markdown_cell(value) for value in _items(item.get("wrong_examples")))
+            returns.append(
+                f"| {index} | {_markdown_cell(item.get('request_id'))} | "
+                f"{_markdown_cell(item.get('expected'))} | {examples or '—'} |"
+            )
+    if states:
+        lines.extend([
+            "", "##### 按步骤核对请求状态", "",
+            "| 步骤 | 请求编号 | 此时应看到 |", "|---:|---|---|", *states,
+        ])
+    if returns:
+        lines.extend([
+            "", "##### 逐笔核对业务返回", "",
+            "| 步骤 | 请求编号 | 正确返回 | 错误示例（不能通过） |",
+            "|---:|---|---|---|",
+            *returns,
+        ])
     if body.get("expected_results"):
         lines.extend(["", "##### 整体预期（原文单独提供）", "", *_markdown_list(body["expected_results"], "未提供")])
     # This version's canonical field is external_observations, even when empty.

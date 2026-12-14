@@ -55,6 +55,35 @@ class RelatedRepositorySearch(unittest.TestCase):
         self.assertTrue(pages[-1]["scan_complete"])
         return pages
 
+    def test_compact_batch_continuation_can_change_output_budget_only(self):
+        from pangea_agent.inventory.planning_io import read_batch
+        binding = self.create(related_repositories=["B"])
+        ref = self.pages(binding, "compact")
+        expected = [hit for p in ref for hit in p["hits"]]
+        req = {"operation": "source-search", "query": "CARD_OFF", "view": "compact", "max_chars": 2250}
+        response = read_batch(*binding, requests=[req], max_chars=7200)
+        first = response["items"][0]["result"]
+        token = first["next_page_token"]
+        self.assertTrue(token)
+        opts = dict(query="CARD_OFF", view="compact", page_token=token, max_chars=11000)
+        for change in ({"query": "CARD_ON"}, {"repo_id": "B"}, {"page_size": 1}, {"path": "src"}):
+            with self.assertRaises(SourceAccessError):
+                source_search(*binding, **{**opts, **change})
+        hits = list(first["items"])
+        self.assertIsNone(first["item_fragment"])
+        page = source_search(*binding, **opts)
+        self.assertEqual(page["items"], source_search(*binding, **opts)["items"])
+        hits.extend(page["items"])
+        while page["next_page_token"]:
+            self.assertLessEqual(len(hits), len(expected))
+            page = source_search(*binding, query="CARD_OFF", view="compact",
+                                 page_token=page["next_page_token"], max_chars=3200)
+            hits.extend(page["items"])
+            self.assertIsNone(page["item_fragment"])
+        self.assertTrue(page["scan_complete"])
+        # A smaller scan slice rotates repositories sooner. Every hit must survive once.
+        self.assertCountEqual([item["value"] for item in hits], expected)
+
     def test_related_hit_precedes_exhaustion_of_large_primary(self):
         for i in range(SCAN_FILES + 1):
             self.put(f"A/bulk/{i}.c", b"int unrelated;")

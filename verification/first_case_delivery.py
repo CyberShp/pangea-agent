@@ -72,6 +72,9 @@ class FirstCaseDelivery(unittest.TestCase):
                             break
                     rules = "".join(parts)
                     self.assertIn("FIRST-CASE-DELIVERY", rules)
+                    self.assertIn("request_states", rules)
+                    self.assertIn("request_returns", rules)
+                    self.assertIn("wrong_examples", rules)
                     self.assertIn("按步骤逐对象推演", rules)
                     self.assertIn("从前置条件连读到最后一步", rules)
                     self.assertIn("每个对象只建立一次", rules)
