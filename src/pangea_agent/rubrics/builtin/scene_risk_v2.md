@@ -12,6 +12,7 @@
 3. **运行态优先、全量对账与反误报/防错放双向纪律**：
    - **运行态优先（反 `init/` 刷屏）**：先查 `track_topology.file_directory` 中 `phase_hint="runtime"` 运行期文件，最后查 `init_or_boot`。启动期一次性 `ENOMEM` 随后退出由 OS 回收的路径记 `excluded`（确有存活残留仅标 `Low`），**严禁在 `init/` 刷满 `High` 挤占运行态预算**。
    - **生命周期可达边界（Lifecycle Reachability Boundary）**：初始化/建链函数在**首个对外发布点**（挂全局表、注册回调/IRQ、启定时器、投递异步任务/DMA）前免报并发竞态；销毁函数在**全部摘链 + 同步排空（drain/join/cancel_sync/停 DMA）**后免报并发竞态；**发布点后与排空点前一律按真实并发窗口核查**。
+   - **晚到结果的影响范围**。对跨阶段回写，核对提交时的对象、实例与请求，沿队列追到实际写入和放行下一笔的位置。若旧结果可能提前结束新请求，保留当时未消费的工作，按真实准入条件再推演一次同资源复用。用不同请求的内容核对最终归属，说明错配会延续还是被哪一步截断。无后续入口或已被隔离时不强加新请求，缺少消费端实现时保留未决。
    - **全量原生深潜**：无论是否导入 DTS，`resource_lifecycle` 须逐函数对账全部分配点（`alloc_flow_slices`/`uncleaned_exit_lines` 用 `source-read` 读完 `[fn_start_line, fn_end_line]` 全函数、`global_alloc_assign` 严禁按单线程放行 `if (P == NULL) P = alloc()`，遇 `truncated` 补读全函数）。四轨均须对照 `risk_blueprint.state_invariants` 核查本轨触及的字段不变量。
    - **`excluded` 必填实现引文与护卫耦合证明（禁止凭注释/概率放行）**：
      - 记 `excluded` 时 `evidence_quotes` **必须逐字贴出实际实现体**中的释放行、所有权挂接行、加锁/同步排空代码或 `#ifdef` 生效分支，严禁凭注释、宏名或函数名放行；若以状态 guard 排除空指针/悬空风险，须核查该 guard 全部写者与置空路径是否强耦合同步。
