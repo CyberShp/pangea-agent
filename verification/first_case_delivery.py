@@ -70,10 +70,17 @@ class FirstCaseDelivery(unittest.TestCase):
                         cursor = page["next_cursor"]
                         if cursor is None:
                             break
-                    self.assertIn("FIRST-CASE-DELIVERY", "".join(parts))
-                    self.assertIn("按步骤逐对象推演", "".join(parts))
-                    self.assertIn("假如恢复只返回成功", "".join(parts))
-                    self.assertIn("仅验证重新创建成功或初态正常不能排除残留", "".join(parts))
+                    rules = "".join(parts)
+                    self.assertIn("FIRST-CASE-DELIVERY", rules)
+                    self.assertIn("按步骤逐对象推演", rules)
+                    self.assertIn("假如恢复只返回成功", rules)
+                    self.assertIn("仅验证重新创建成功或初态正常不能排除残留", rules)
+                    self.assertIn("停顿、持续降速及是否回稳", rules)
+                    self.assertIn("目标改变时原基线仅用于比较", rules)
+                    self.assertIn("两侧都要验证", rules)
+                    self.assertIn("区分发起尝试与实际重叠", rules)
+                    self.assertIn("不复制 instrumentation", rules)
+                    self.assertIn("若业务触发本身依赖打桩", rules)
                     body = pair[side]["body"]
                     saved = result_write(*args, expected_revision=0, records=[{"kind": "test_case", "body": body}])
                     first = read_result(opened["result_path"])
