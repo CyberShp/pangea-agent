@@ -678,7 +678,7 @@ class WorkflowProgress(StrictModel):
     schema_version: Literal["3.0", "3.1"] = "3.1"
     run_id: str = Field(min_length=1)
     workflow_version: Literal["legacy-v1", "source-first-v1"] | None = None
-    review_policy: Literal["disabled"] | None = None
+    review_policy: Literal["disabled", "enabled"] | None = None
     runtime_commit: str | None = None
     model_id: str | None = None
     effective_context_budget: int | None = Field(default=None, gt=0)

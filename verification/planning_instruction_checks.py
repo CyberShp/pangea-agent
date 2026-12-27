@@ -37,7 +37,10 @@ class PlanningInstructionChecks(unittest.TestCase):
         self.assertIn("inputs 是可读取目录，不是逐项通读清单", text)
         self.assertIn("planning_handoff", text)
         self.assertIn("next_cursor", text)
-        self.assertIn("不派发 Reviewer", text)
+        self.assertIn("默认只执行规划、分析、报告，未审核不得声称通过", text)
+        self.assertIn("enabled 时由宿主另派 Reviewer", text)
+        self.assertIn("independent_review 只读冻结源码、任务和方法，禁止查阅分析结果", text)
+        self.assertIn("comparison_review 用 comparison-read 读取锁定版本", text)
         self.assertIn("不查历史 Run 补造交接", text)
 
     def test_old_claude_graph_does_not_get_source_first_handoff(self):

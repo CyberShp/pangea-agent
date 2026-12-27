@@ -811,7 +811,7 @@
     "review_policy": {
       "anyOf": [
         {
-          "const": "disabled",
+          "enum": ["disabled", "enabled"],
           "type": "string"
         },
         {

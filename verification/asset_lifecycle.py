@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+import errno
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -173,6 +176,119 @@ class AssetLifecycleChecks(unittest.TestCase):
                     child.stdin.flush()
                 self.assertEqual(stopped.result(timeout=5).status, "imported")
             self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_windows_catalog_locks_first_byte_without_writing_before_lock(self):
+        lock = Path(self.data) / "assets" / self.asset_id / ".mutation.lock"
+        calls = []
+
+        def locking(fd, mode, length):
+            calls.append((mode, os.lseek(fd, 0, os.SEEK_CUR), length, os.fstat(fd).st_size))
+
+        crt = SimpleNamespace(locking=locking, LK_LOCK=1, LK_RLCK=3, LK_UNLCK=0)
+        with patch.object(assets, "os", SimpleNamespace(name="nt")), patch.dict(sys.modules, msvcrt=crt):
+            for previous in (b"", b"000"):
+                calls.clear()
+                if previous:
+                    lock.write_bytes(previous)
+                for reader in (False, True):
+                    with assets._mutation_lock(lock, reader=reader):
+                        pass
+                self.assertEqual(calls, [(mode, 0, 1, len(previous)) for mode in (1, 0, 3, 0)])
+                self.assertEqual(lock.read_bytes(), previous)
+
+    def test_windows_catalog_surfaces_lock_timeout_without_swallowing_io_errors(self):
+        lock = Path(self.data) / "assets" / self.asset_id / ".mutation.lock"
+        lock.touch()
+        crt = SimpleNamespace(LK_RLCK=3)
+        with patch.object(assets, "os", SimpleNamespace(name="nt")), patch.dict(sys.modules, msvcrt=crt):
+            for code, expected in ((errno.EDEADLK, ValueError), (errno.EIO, OSError)):
+                def locking(fd, mode, length):
+                    raise OSError(code, "io failure")
+                crt.locking = locking
+                with self.assertRaises(expected) as error:
+                    with assets._mutation_lock(lock, reader=True):
+                        self.fail("read must not proceed without the lock")
+                if expected is ValueError:
+                    self.assertIn("稍后刷新", str(error.exception))
+                else:
+                    self.assertEqual(error.exception.errno, code)
+
+    def test_catalog_refills_filtered_page_when_scanned_asset_changes(self):
+        newest = import_asset(self.data, self.source, "requirement")
+        changed = False
+
+        def scan(path):
+            nonlocal changed
+            data = read_json(path)
+            if not changed and path.parent.name == newest.asset_id and path.name == "asset.json":
+                changed = True
+                archive_asset(self.data, newest.asset_id)
+            return data
+
+        with patch.object(assets, "read_json", scan):
+            page = assets.list_assets(self.data, status="imported", limit=1)
+        self.assertTrue(changed)
+        self.assertEqual(page["items"], [assets.asset_detail(self.data, self.asset_id)["asset"]])
+        self.assertEqual(page["total"], 1)
+        self.assertIsNone(page["next_cursor"])
+        self.assertFalse((Path(self.data) / "assets" / self.asset_id / ".mutation.lock").exists())
+
+    def test_catalog_reloads_when_first_writer_starts_during_snapshot(self):
+        revision = assets.asset_input_revision
+        original = True
+
+        def start_extraction(data_root, record):
+            nonlocal original
+            if original:
+                original = False
+                prepare_asset_extraction(data_root, self.asset_id)
+            return revision(data_root, record)
+
+        with patch.object(assets, "asset_input_revision", start_extraction):
+            page = assets.list_assets(self.data)
+        self.assertEqual(page["items"][0]["status"], "extracting")
+        self.assertEqual(page["items"][0], assets.asset_detail(self.data, self.asset_id)["asset"])
+        with self.assertRaisesRegex(ValueError, "资产输入已变更"):
+            revision(self.data, self.asset)
+
+    def test_catalog_waits_for_cli_result_and_metadata_without_accepting_stale_run_input(self):
+        action, task = self.prepare()
+        settle_asset_action(self.data, self.asset_id, action["action_id"])
+        before = assets.asset_detail(self.data, self.asset_id)["asset"]["input_revision"]
+        script = (
+            "from pathlib import Path\n"
+            "import sys\n"
+            "from pangea_agent import assets\n"
+            "from pangea_agent.agent_io import read_json, write_json\n"
+            "root, asset_id = sys.argv[1:]\n"
+            "with assets._mutation_lock(Path(root) / 'assets' / asset_id / '.mutation.lock'):\n"
+            " record = assets.load_asset(root, asset_id)\n"
+            " path = Path(record.result_path)\n"
+            " write_json(path, {**read_json(path), 'summary': 'new result'})\n"
+            " print('result saved', flush=True)\n"
+            " sys.stdin.readline()\n"
+            " record.warnings.append('new metadata')\n"
+            " assets._save_record(root, record)\n"
+        )
+        with subprocess.Popen([sys.executable, "-c", script, self.data, self.asset_id],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+            self.assertEqual(child.stdout.readline().strip(), "result saved")
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                page = executor.submit(assets.list_assets, self.data)
+                try:
+                    with self.assertRaises(TimeoutError):
+                        page.result(timeout=0.15)
+                finally:
+                    child.stdin.write("release\n")
+                    child.stdin.flush()
+                self.assertEqual(child.wait(timeout=5), 0)
+                row = page.result(timeout=5)["items"][0]
+        self.assertEqual(row, assets.asset_detail(self.data, self.asset_id)["asset"])
+        self.assertNotEqual(row["input_revision"], before)
+        self.assertIn("new metadata", row["warnings"])
+        with self.assertRaisesRegex(ValueError, "资产输入已变更"):
+            assets.analysis_asset_inputs(self.data, [self.asset_id], expected_revisions={self.asset_id: before})
+        self.assertEqual(read_json(Path(task["result_path"]))["summary"], "new result")
 
     def test_concurrent_imports_allocate_distinct_assets_and_preserve_each_source(self):
         script = (

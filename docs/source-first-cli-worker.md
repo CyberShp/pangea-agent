@@ -6,7 +6,7 @@
 
 ## 当前任务与冻结职责
 
-新建 Run 只执行 Planning → Analysis → 报告，不派发 Reviewer、盲审、对照审核或 targeted_closure。分析完成后直接组装报告；结果未经过独立审核，不得把流程完成表述为审核通过。审核/定向修正实现与规则保留，但当前主链暂不调用；历史审核记录和冻结合同保持可读，不改写用户已冻结的数据。
+新建深度任务只有显式选择模型复审才启用。以 Graph 冻结的 review_policy 和本次 action 为准。默认只执行规划、分析、报告，未审核不得声称通过。enabled 时由宿主另派 Reviewer，先独立盲审源码，再由同一个 Reviewer 对照锁定的结果版本。仅凭本次真实裁决报告质量。定向修正只由原分析单元按 Graph 下发的记录处理，保留既有结果和修订历史。
 
 先用 task-open 核对绑定、task_type、analysis_profile、role/stage、目标、主责范围和唯一 result_path；延后字段从 task.deferred_fields 指定的 input_id 读取。不从目录、历史 Run、文件时间或上一轮回复猜身份和阶段。先按 task_type 区分职责：source_first_plan 读取冻结规划规则，不套用下述 Analysis 交付要求；source_first_analysis 完整读取本 task 列出的全部冻结分析 rubric，所选内置与用户方法论同样适用。选择的方法论不能扩大场景职责。inputs 是可读取目录，不是逐项通读清单；同一会话已完整读取的冻结版本不重复读取。
 
@@ -139,7 +139,7 @@ Planning：先按 target/focus 与冻结规划规则选择主责，再划分单�
 Analysis：只分析本单元，按当前 profile 的全部冻结 rubric 交付业务流程、用例和证据。黑盒与可实施灰盒比例按冻结规则计算，辅助用例也如实记录；execution_readiness和readiness_reason说明现有入口、触发设施及观测依据。业务配置、触发、外部响应、观测和恢复构成正文，函数/变量仅在必要注入步骤及独立证据中出现。场景提炼和用例拆合按当前 task 冻结的生成规则执行，业务验证目标与内部代码路径分别判断，不从 CLI 入口追加逐路径成例要求；旧 Run 不追补新版规则。不给无关依赖模块生成用例。缺设备不等于源码无法确定预期。
 若当前冻结 scene_flow 要求 sequence/call_graph，work-finish 前逐条回看已保存的 main/sub flow，按该冻结版本的字段、引用和边界规则自检两份数据；不能只给主流程提供，也不能把 result-write 成功等同于附加图完整。发现具体问题在本回合用 result-supersede 修正该记录，保留原有效正文；不更改冻结规则、不另开图表任务、不要求旧 Run 追补。
 
-报告：全部 Analysis 完成后由宿主确定性组装报告，不派发审核或定向修正模型。未执行测试和未核实事实如实保留。
+复审由已绑定的 source_first_review 执行。independent_review 只读冻结源码、任务和方法，禁止查阅分析结果。comparison_review 用 comparison-read 读取锁定版本，核对实测证据和交付内容，先写审核记录，再用 review-decide 回显 version_set_id、disposition、correction_record_ids 和 summary，最后 work-finish。发现确切差异时给出负责的 unit_id 和修正依据。source_first_closure 只修正派发的问题。报告由宿主组装。未执行测试和未核实事实如实保留。
 
 ## 当前回合的可执行证据
 

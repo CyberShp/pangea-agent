@@ -46,6 +46,7 @@ def system_capabilities(data_root: str) -> dict:
         "workflow_versions": ["legacy-v1", "source-first-v1"],
         "source_first": {
             "version": "source-first-v1",
+            "review_policies": ["disabled", "enabled"],
             "contract_fields": ["source_investigation_policy", "related_repositories", "analysis_settings", "runtime_provenance", "analysis_profile", "asset_revisions", "incremental_request", "flow_baseline", "model_settings", "expected_scope_revision", "test_tool_sources", "expected_test_tool_revision"],
             "flow_stability": {"format_version": "flow-stability-v1", "baseline": "explicit-run-and-version", "comparison_stage_only": True},
             "incremental_analysis": {"modes": ["supplement", "changed-files"], "parent_results": "reference-only", "independent_child_run": True},
@@ -249,10 +250,10 @@ def resume_run(data_root: str, run_id: str, *, host_quiescent: bool = False) -> 
     import time
     from pangea_agent.graph.result_store import read_result
     now = int(time.time() * 1000)
-    from pangea_agent.graph.review_policy import is_model_review
+    from pangea_agent.graph.review_policy import model_review_disabled
     settle_ids = []
     for action in progress.actions.values():
-        if is_model_review(action):
+        if model_review_disabled(progress, action):
             continue
         if action.status in {"dispatched", "paused"} or (action.status == "failed" and action.error == "用户停止 Run"):
             if action.execution_started_at_ms is not None and action.execution_finished_at_ms is None:
@@ -305,15 +306,21 @@ def stop_run(data_root: str, run_id: str) -> dict:
     import time
     now = int(time.time() * 1000)
     progress.lifecycle_status = "stopped"
-    for action in progress.actions.values():
+    paused_executions = []
+    for action_id, action in progress.actions.items():
         if action.status in {"pending", "dispatched"}:
             if action.execution_started_at_ms is not None and action.execution_finished_at_ms is None:
                 action.execution_elapsed_ms += max(0, now - action.execution_started_at_ms)
                 action.execution_finished_at_ms = now
+                # Only this mutation can attest to the live execution it closed.
+                # A later progress snapshot cannot distinguish stop from resume.
+                if action.status == "dispatched" and action.task_id and action.execution_id:
+                    paused_executions.append({"action_id": action_id, "task_id": action.task_id,
+                                              "execution_id": action.execution_id, "execution_finished_at_ms": now})
             action.status = "paused"
             action.error = "用户停止 Run"
     save_progress(state, progress)
-    return _run_summary(Path(data_root) / "runs" / run_id)
+    return {**_run_summary(Path(data_root) / "runs" / run_id), "paused_executions": paused_executions}
 
 
 __all__ = [
@@ -366,8 +373,8 @@ def execution_event(data_root: str, run_id: str, action_id: str, task_id: str,
         raise ValueError("当前 action 不再执行")
     now = int(time.time() * 1000)
     if event == "started":
-        from pangea_agent.graph.review_policy import is_model_review
-        if is_model_review(action):
+        from pangea_agent.graph.review_policy import model_review_disabled
+        if model_review_disabled(progress, action):
             raise ValueError("MODEL_REVIEW_DISABLED: 模型审核暂不执行")
         if action.status != "dispatched":
             raise ValueError("启动事件必须来自已绑定 action")

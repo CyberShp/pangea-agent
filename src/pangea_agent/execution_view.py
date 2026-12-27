@@ -62,10 +62,10 @@ def execution_view(run_dir: Path, progress: dict, *, now_ms: int | None = None) 
         records = active_records(result) if result else None
         declared = bool(result and result.completion and result.completion.complete
                         and result.completion.declared_revision == result.revision)
-        retired = action.get("role") in {"review", "closure"} or action.get("stage") in {"independent_review", "comparison_review", "targeted_closure"}
+        review_action = action.get("role") in {"review", "closure"} or action.get("stage") in {"independent_review", "comparison_review", "targeted_closure"}
         if lifecycle == "complete" or status == "accepted" or partial_reporting or action.get("review_skipped"):
             operation = "none"
-        elif retired:
+        elif review_action and not (progress.get("workflow_version") == "source-first-v1" and progress.get("review_policy") == "enabled"):
             operation = "advance_workflow"
         elif status == "settled":
             operation = "advance_workflow"

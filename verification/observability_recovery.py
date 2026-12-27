@@ -33,7 +33,7 @@ def write_concurrent_timings(data_root, run_id, process_id):
 
 
 class RecoveryChecks(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, review=False):
         temporary = tempfile.TemporaryDirectory(prefix="pangea-recovery-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -43,8 +43,9 @@ class RecoveryChecks(unittest.TestCase):
             (repo / f"{name}.c").write_text(f"int {name}(void) {{ return 1; }}\n")
         contract = self.root / "request.json"
         write_json(contract, {"data_root": str(self.root), "repository": "demo", "target": "recovery check",
-                              "source_scope": ["src"], "analysis_profile": "behavior-test-v1",
-                              "analysis_settings": {"scenario": "module-analysis", "mode": "speed"}})
+                              "source_scope": ["src"], "analysis_profile": "behavior-test-v2" if review else "behavior-test-v1",
+                              "analysis_settings": ({"scenario": "module-analysis", "mode": "depth", "review_policy": "enabled"}
+                                                    if review else {"scenario": "module-analysis", "mode": "speed"})})
         created = run_module_analysis(str(contract))
         self.run_id = created["run_id"]
         self.run = self.root / "runs" / self.run_id
@@ -202,6 +203,30 @@ class RecoveryChecks(unittest.TestCase):
         before = self.progress()
         resume_run(str(self.root), self.run_id)
         self.assertEqual(before, self.progress())
+
+    def test_stop_acknowledges_only_open_executions_and_never_repeats_them(self):
+        first, second = self.analysis
+        for action in self.analysis:
+            worker = self.bind(action)
+            execution_event(str(self.root), self.run_id, action, worker, "started", execution_id=f"turn-{action}")
+        execution_event(str(self.root), self.run_id, first, f"worker-{first}", "finished", execution_id=f"turn-{first}")
+        self.write(second, f"worker-{second}", finish=False, settle=False)
+        receipt = stop_run(str(self.root), self.run_id)
+        self.assertEqual(receipt["lifecycle_status"], "stopped")
+        stopped = self.progress()["actions"][second]
+        self.assertEqual(stopped["status"], "paused")
+        self.assertEqual(receipt["paused_executions"], [
+            {"action_id": second, "task_id": f"worker-{second}", "execution_id": f"turn-{second}",
+             "execution_finished_at_ms": stopped["execution_finished_at_ms"]}])
+        self.assertEqual(stop_run(str(self.root), self.run_id)["paused_executions"], [])
+        resume_run(str(self.root), self.run_id, host_quiescent=True)
+        self.assertEqual(self.progress()["actions"][second]["action"], "continue_agent")
+        self.assertEqual(read_result(self.task(second)["result_path"]).revision, 1)
+
+    def test_stop_omits_unbound_and_legacy_turns(self):
+        action = self.analysis[0]
+        execution_event(str(self.root), self.run_id, action, self.bind(action), "started")
+        self.assertEqual(stop_run(str(self.root), self.run_id)["paused_executions"], [])
 
     def test_duplicate_and_stale_execution_events_do_not_advance_turns(self):
         action = self.analysis[0]

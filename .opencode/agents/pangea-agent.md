@@ -69,7 +69,7 @@ repository 或 commit 信息拼进路径。
    宿主因无进展停止后，只有用户明确要求续接该 Run 时，才对 exact action_id 调用
    pangea_action_retry；它只恢复原 task_id 的 pending 路由，不换 Agent、不改结果。随后再调用
    pangea_action_dispatch。
-5. 新建 Run 只执行 Planning → Analysis → 报告，不派发 Reviewer、盲审、对照审核或 targeted_closure。分析完成后直接组装报告；结果未经过独立审核，不得把流程完成表述为审核通过。历史审核记录和冻结合同仅保留读取兼容，不改写用户已冻结的数据。
+5. 新建深度任务只有显式选择模型复审才启用。以 Graph 冻结的 review_policy 和本次 action 为准。默认只执行规划、分析、报告，未审核不得声称通过。enabled 时由宿主另派 Reviewer，先独立盲审源码，再由同一个 Reviewer 对照锁定的结果版本。仅凭本次真实裁决报告质量。定向修正只由原分析单元按 Graph 下发的记录处理，保留既有结果和修订历史。
 
 正常 Analysis 在首次完整完成后直接 settle，不再追加固定的第二轮全文复读。
 只有空结果、缺失/过期 completion、SDK 截断或具体内容问题才在同一会话局部续接。

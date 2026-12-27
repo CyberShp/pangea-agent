@@ -557,7 +557,9 @@ def prepare_source_first_inputs(state: PangeaState) -> PangeaState:
     progress = WorkflowProgress(
         run_id=state["run_id"],
         workflow_version="source-first-v1",
-        review_policy="disabled",
+        # The policy belongs to this Run. Never infer consent on resume or from a parent.
+        review_policy=(contract.get("analysis_settings") or {}).get("review_policy", "disabled")
+        if contract.get("analysis_profile") == "behavior-test-v2" else "disabled",
         runtime_commit=contract.get("runtime_commit"),
         model_id=contract.get("model_id"),
         effective_context_budget=contract.get("effective_context_budget"),

@@ -95,7 +95,7 @@ Desktop 外部 source-first worker 读取 `docs/source-first-cli-worker.md`；�
 - Python 不调用模型 API，也不做语义拆分。一个 Planning Agent 按功能模块或文件族规划单元；risk-method-v1 按资源申请/释放、数据生产/消费的契约闭包规划，无法同单元时显式放入 context。
 - 新场景按用户显式选择并冻结的 product-behavior/interface-contract 目标规划；不得由 Python 依据库、驱动或名称自动分类。target/focus 原样透传 Planning、Analysis。按入口、主干和跨文件行为关系划责，不将文件机械拆为单元；指定已有单元负责主干和跨单元挂接，Analysis 直接对源码核查关键路径与边界。入口在冻结边界之外时记录缺口，不猜造入口、不增加 caller context UI、Graph 拓扑门禁或完整复核轮次。70% 沿冻结规则解释，risk 及显式 interface-contract 目标豁免，不由 Python 重算语义层级，旧 Run 保持原冻结口径。
 - 首轮 analysis 最多同时派发 3 个互不重叠单元，总单元数不受 3 限制；worker 不得再派发子 Agent。
-- 新建 Run 只执行 Planning → Analysis → 报告，不派发 Reviewer、盲审、对照审核或 targeted_closure。分析完成后直接组装报告；结果未经过独立审核，不得把流程完成表述为审核通过。审核/定向修正实现与规则保留，但当前主链暂不调用；历史审核记录和冻结合同保持可读，不改写用户已冻结的数据。
+- 外部 ACP 的新任务默认执行规划、分析和报告。仅当用户在深度分析中显式开启模型复审且 Graph 冻结的 review_policy 为 enabled，才按 action 派发独立盲审、对照审核及必要的定向修正。未执行复审时不得声称审核通过。恢复沿用原任务的冻结策略和真实历史记录。
 - 生命周期调用只使用 Graph 返回并绑定的 exact data_root/run_id/action_id/task_id；实现需保持原 worker 续接、唯一 result_path、有效内容保留和同一结果修复。具体客户端命令只放对应运行入口，禁止混用客户端。
 - Python 只校验 schema、真实 ID、路径归属、引用关系和流程结构等确定性契约，不根据行号重叠、finding category 或测试用例内容推翻 Agent 的语义结论。Coverage 只提供当前 `source_scope` 中唯一匹配的零覆盖提示，不强制生成测试用例。
 

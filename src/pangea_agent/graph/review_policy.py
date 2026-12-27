@@ -1,4 +1,4 @@
-"""Retire model-review scheduling without rewriting historical semantic output."""
+"""Honor the frozen opt-in and preserve historical semantic output."""
 from pathlib import Path
 
 from pangea_agent.agent_io import read_json
@@ -8,6 +8,12 @@ RETIRED_STAGES = frozenset({"independent_review", "comparison_review", "targeted
 
 def is_model_review(action) -> bool:
     return action.role in {"review", "closure"} or action.stage in RETIRED_STAGES
+
+
+def model_review_disabled(progress, action) -> bool:
+    return is_model_review(action) and (
+        progress.workflow_version != "source-first-v1" or progress.review_policy != "enabled"
+    )
 
 
 def retire_model_reviews(state, progress) -> None:
@@ -20,6 +26,8 @@ def retire_model_reviews(state, progress) -> None:
     from pangea_agent.graph.workflow_store import save_progress, run_directory
     from pangea_agent.graph.result_store import read_result
 
+    if progress.workflow_version == "source-first-v1" and progress.review_policy == "enabled":
+        return
     if progress.lifecycle_status != "running":
         return
     changed = progress.review_policy != "disabled"

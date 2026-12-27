@@ -1,6 +1,6 @@
 # Worker 运行规则加载
 
-新建 Run 只执行 Planning → Analysis → 报告，不派发 Reviewer、盲审、对照审核或 targeted_closure。分析完成后直接组装报告；结果未经过独立审核，不得把流程完成表述为审核通过。审核/定向修正实现与规则保留，但当前主链暂不调用；历史审核记录和冻结合同保持可读，不改写用户已冻结的数据。
+外部 ACP 的新任务默认执行规划、分析和报告。仅当用户在深度分析中显式开启模型复审且 Graph 冻结的 review_policy 为 enabled，才按 action 派发独立盲审、对照审核及必要的定向修正。未执行复审时不得声称审核通过。恢复沿用原任务的冻结策略和真实历史记录。
 
 运行规则按实际客户端入口加载；文件存在于源码仓库不代表会进入每次 worker 会话。
 
@@ -21,7 +21,7 @@ Desktop 仅在 source-first 外部 worker 请求中注入 `PANGEA_WORKER_TRANSPO
 
 ## Profile 与冻结版本
 
-behavior-test-v2 的 Analysis 读取场景共同规则、scene_flow、当前专项及 Planning 为本单元选定的方法论。新建 Run 不派发 Reviewer 或加载审核 rubric。选定的内置和用户方法论均保留；不自动向四场景注入整套旧 DFX。旧 profile 按该 task 已冻结的规则执行。
+behavior-test-v2 的 Analysis 读取场景共同规则、scene_flow、当前专项及 Planning 为本单元选定的方法论。仅在启用复审且 Graph 派发审核 action 时加载对应审核规则。选定的内置和用户方法论均保留；不自动向四场景注入整套旧 DFX。旧 profile 按该 task 已冻结的规则执行。
 
 flow 的源码契约仅维护 `src/pangea_agent/rubrics/builtin/scene_flow.md` 中的 FLOW-CONTRACT 段。三份 analysis 角色只保存指向 task 冻结输入的指针；`tools/sync_worker_prompts.py` 更新或检查这些指针，不再内联契约。behavior-test-v1 或更早 task 未提供 scene_flow 时，继续使用原冻结生成 rubric 和结果合同。
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import shutil
 import hashlib
 import json
@@ -79,7 +80,7 @@ def _build_merged_example_bundle(entries: list[tuple[str, str, Path]]) -> str:
 
 
 @contextmanager
-def _mutation_lock(lock_path: Path):
+def _mutation_lock(lock_path: Path, *, reader: bool = False):
     """Serialize asset transactions across CLI processes and host threads."""
     key = str(lock_path.resolve())
     with _MUTATION_LOCKS_GUARD:
@@ -89,22 +90,27 @@ def _mutation_lock(lock_path: Path):
         if key in held:
             yield
             return
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a+b") as handle:
+        if not reader:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("rb" if reader else "a+b") as handle:
             locked = False
             try:
                 if os.name == "nt":
                     import msvcrt
 
+                    # CRT locking works past EOF. A racing reader can already
+                    # own byte zero before the first writer acquires it.
                     handle.seek(0)
-                    handle.write(b"0")
-                    handle.flush()
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_RLCK if reader else msvcrt.LK_LOCK, 1)
+                    except OSError as error:
+                        if reader and error.errno == errno.EDEADLK:
+                            raise ValueError(f"资产正在更新，请稍后刷新列表：{lock_path.parent.name}") from error
+                        raise
                 else:
                     import fcntl
 
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_SH if reader else fcntl.LOCK_EX)
                 locked = True
                 _HELD_MUTATION_LOCKS.paths = held | {key}
                 yield
@@ -269,6 +275,29 @@ def import_asset(
     return record
 
 
+class _AssetSnapshotChanged(ValueError):
+    pass
+
+
+def _catalog_item(data_root: str, record: AssetRecord) -> dict:
+    """Read a single page row without mixing two versions of an extraction."""
+    lock = _asset_dir(data_root, record.asset_id) / ".mutation.lock"
+    # A new import has no lock file until the first writer. Keep a pristine
+    # catalog read-only and recheck if that writer races this snapshot.
+    if not lock.exists():
+        try:
+            revision = asset_input_revision(data_root, record)
+        except _AssetSnapshotChanged:
+            if not lock.exists():
+                raise
+        else:
+            if not lock.exists():
+                return {**record.model_dump(mode="json"), "input_revision": revision}
+    with _mutation_lock(lock, reader=True):
+        current = load_asset(data_root, record.asset_id)
+        return {**current.model_dump(mode="json"), "input_revision": asset_input_revision(data_root, current)}
+
+
 def list_assets(
     data_root: str,
     *,
@@ -300,12 +329,23 @@ def list_assets(
                 continue
             records.append(record)
     records.sort(key=lambda item: (item.created_at, item.asset_id), reverse=True)
-    page = records[cursor : cursor + limit]
+    page = []
+    total = len(records)
+    for index in range(cursor, len(records)):
+        item = _catalog_item(data_root, records[index])
+        # A concurrent extraction or archive can move the row out of this
+        # status filter. Fill the gap from the next matching row.
+        if status and item["status"] != status:
+            total -= 1
+            continue
+        page.append(item)
+        if len(page) == limit:
+            break
     next_cursor = cursor + len(page)
     return {
-        "items": [{**item.model_dump(mode="json"), "input_revision": asset_input_revision(data_root, item)} for item in page],
-        "next_cursor": next_cursor if next_cursor < len(records) else None,
-        "total": len(records),
+        "items": page,
+        "next_cursor": next_cursor if next_cursor < total else None,
+        "total": total,
     }
 
 
@@ -341,7 +381,7 @@ def _asset_snapshot(data_root: str, record: AssetRecord, *, parse_result: bool =
     content = path.read_bytes() if path and path.is_file() else b""
     metadata = record.model_dump(mode="json")
     if load_asset(data_root, record.asset_id).model_dump(mode="json") != metadata:
-        raise ValueError(f"资产输入已变更，请重新选择：{record.asset_id}")
+        raise _AssetSnapshotChanged(f"资产输入已变更，请重新选择：{record.asset_id}")
     revision = hashlib.sha256(json.dumps(metadata, sort_keys=True, ensure_ascii=False).encode() + b"\0" + content).hexdigest()
     return revision, json.loads(content) if content and parse_result else None
 

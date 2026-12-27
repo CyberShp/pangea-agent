@@ -139,9 +139,12 @@ class TaskContract(BaseModel):
         if self.analysis_profile == "behavior-test-v2":
             from pangea_agent.analysis_scenarios import SCENES
             settings = self.analysis_settings or {}
+            policy = settings.get("review_policy", "disabled")
+            if policy not in ("disabled", "enabled") or (policy == "enabled" and settings.get("mode") != "depth"):
+                raise ValueError("仅深度模式支持显式启用独立盲审和对照复审")
             dts_ctx = settings.get("dts_context")
             if (self.workflow_version != "source-first-v1" or not {"scenario", "mode"}.issubset(settings)
-                    or set(settings) - {"scenario", "mode", "objective", "dts_context"}
+                    or set(settings) - {"scenario", "mode", "objective", "dts_context", "review_policy"}
                     or not isinstance(settings.get("scenario"), str) or not isinstance(settings.get("mode"), str)
                     or ("objective" in settings and settings["objective"] not in {"product-behavior", "interface-contract"})
                     or ("dts_context" in settings and dts_ctx is not None and not isinstance(dts_ctx, dict))
