@@ -71,6 +71,42 @@ class EnabledReview(unittest.TestCase):
         for a in (blind, comp):
             self.assertEqual(h.progress()["actions"][a]["status"], "accepted")
 
+    def test_resume_distinguishes_a_rejected_declaration_from_a_new_delivery(self):
+        self.compare("finding")
+        closure = self.pending("targeted_closure")
+        h = self.h
+        task = h.task(closure)
+        worker = h.bind(closure, h.progress()["actions"][closure]["task_id"])
+        binding = *self.args, closure, worker
+        work_finish(*binding, revision=task["base_revision"])
+        settle_action(*self.args, closure)
+        rejected = h.progress()["actions"][closure]
+        self.assertEqual(rejected["incomplete_attempts"], 1)
+        self.assertTrue(rejected["pending_repair"]["result_sha256"])
+        for stage in ("paused", "dispatched"):
+            # The original result was declared complete, but Graph rejected it.
+            # A break before a new write must not charge another rejection.
+            h.bind(closure, worker)
+            if stage == "paused":
+                recovery.execution_event(*binding, "paused", "waiting for repair")
+            self.assertTrue(resume_run(*self.args)["requires_host_quiescence"])
+            resume_run(*self.args, host_quiescent=True)
+            self.assertEqual(self.pending("targeted_closure"), closure)
+            action = h.progress()["actions"][closure]
+            self.assertEqual(action["incomplete_history"], rejected["incomplete_history"])
+            self.assertEqual(action["pending_repair"], rejected["pending_repair"])
+            self.assertEqual(action["repair_status"], "required")
+            self.assertFalse(action["attention_required"])
+            self.assertFalse((h.run / "report-complete.json").exists())
+        # The worker did write a new declaration just before a crash. It must
+        # now settle exactly once, even though pending_repair is still present.
+        h.write(closure, h.bind(closure, worker), settle=False)
+        resume_run(*self.args, host_quiescent=True)
+        action = h.progress()["actions"][closure]
+        self.assertEqual(action["status"], "accepted")
+        self.assertEqual(action["incomplete_attempts"], 1)
+        self.assertEqual(read_json(h.run / "report-complete.json")["quality_status"], "UNRESOLVED")
+
     def test_blind_resume_then_version_bound_pass(self):
         self.compare("pass")
         report = read_json(self.h.run / "report-complete.json")

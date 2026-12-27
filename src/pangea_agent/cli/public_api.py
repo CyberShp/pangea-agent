@@ -249,6 +249,7 @@ def resume_run(data_root: str, run_id: str, *, host_quiescent: bool = False) -> 
                 "stage": progress.stage, "requires_host_quiescence": True, "agent_actions": []}
     import time
     from pangea_agent.graph.result_store import read_result
+    from pangea_agent.graph.schema_contract import sha256_file
     now = int(time.time() * 1000)
     from pangea_agent.graph.review_policy import model_review_disabled
     settle_ids = []
@@ -275,6 +276,14 @@ def resume_run(data_root: str, run_id: str, *, host_quiescent: bool = False) -> 
                             and result.completion and result.completion.complete
                             and result.completion.declared_revision == result.revision)
             except (OSError, ValueError, KeyError):
+                finished = False
+            # A repair bind can be interrupted before the worker writes. The
+            # previous work-finish is still on disk, but Graph has already
+            # rejected these exact bytes. Do not consume a second attempt.
+            repair = action.pending_repair
+            if (finished and repair is not None and repair.kind == "incomplete_result"
+                    and repair.result_sha256 and sha256_file(result_path) == repair.result_sha256):
+                action.repair_status = "required"
                 finished = False
             if finished:
                 action.status = "dispatched"

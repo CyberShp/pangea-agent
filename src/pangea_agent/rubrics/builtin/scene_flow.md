@@ -174,4 +174,6 @@ risk 场景（method_version=risk-method-v1）按 scene_risk 的工作顺序，�
 - attach_to 写子流程挂接到主流程的位置，如 {"flow_id": "F-001", "node_id": "verify"}；不确定时写 null。role/attach_to 只用于排版，缺失时按 sub、未挂接处理。
 - 写入时会做结构检查（字段名、id 唯一与引用）；不合格时 pangea_result_write 返回逐条错误，请在本轮按错误修正后重写同一结果。
 <!-- FLOW-CONTRACT:END -->
-当前 Analysis 在本轮修订 sequence 时核对受影响路径的最终消息次序与后继；资料不足保留 partial/unknown 并说明缺口。不另建 sequence_review 记录或等待 closure。历史 sequence_review=sequence-path-review-v1 的 closure 任务继续按其原冻结规则提交路径复核依据，不迁移为新任务的额外义务。
+初次分析在修订 sequence 时核对受影响路径的最终消息次序与后继。资料不足时保留 partial/unknown 并说明缺口。初次分析不另写时序复核记录，也不等待定向补正。
+
+定向补正（source_first_closure）按本次冻结合同执行。仅当 record_contracts.sequence_review 为 sequence-path-review-v1 时，对本次新增或替换且仍有效的 ready 流程（created_revision 大于 base_revision，sequence.status 为 ready）另写普通 note。body 的 format_version 为 sequence-path-review-v1，version_set_id 用本次补正的 action_id，unit_id 用当前单元，record_id 用最终有效流程的记录 ID。checks 逐一覆盖 paths[i] 和 sequence.fragments[i].operands[j]，两类都没有时核对 sequence。每项 field 用实际字段坐标，basis 写明源码依据、触发条件、消息顺序与后继。再次替换流程后须按新记录核对。缺证据时如实说明，不编造依据。

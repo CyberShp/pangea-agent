@@ -50,6 +50,7 @@ from pangea_agent.graph.workflow_store import (
 )
 from pangea_agent.models.source_first import ReviewDecision, SourceBinding
 from pangea_agent.runtime_timing import runtime_timing
+from pangea_agent.sequence_review import closure_sequence_feedback, sequence_closure
 
 
 def _binding_and_result(
@@ -235,8 +236,8 @@ def validate_source_first_result(
     """Validate only the consumability of a source-first result shell.
 
     A non-empty body is preserved for the Reviewer even when its prose is
-    vague.  The only blocking checks here are identity, readable JSON, and an
-    explicit completion declaration.
+    vague. Check identity, readable JSON, the completion declaration and the
+    current stage's frozen delivery requirements without judging semantics.
     """
 
     binding, path, task = _binding_and_result(data_root, run_id, action_id, task_id)
@@ -348,16 +349,10 @@ def validate_source_first_result(
                 "revision": result.revision,
                 "warnings": warnings,
             }
-        if (task.get("record_contracts") or {}).get("sequence_review") == "sequence-path-review-v1":
-            from pangea_agent.sequence_review import missing_sequence_checks
-            changed_ready = [r for r in records if r.created_revision > base_revision
-                             and r.kind == "flow" and isinstance(r.body, dict)
-                             and isinstance(r.body.get("sequence"), dict)
-                             and r.body["sequence"].get("status") == "ready"]
-            errors = missing_sequence_checks(changed_ready, records, action_id, task.get("unit_id"))
-            if errors:
-                return {"status": "incomplete", "reason": "; ".join(errors),
-                        "revision": result.revision, "warnings": warnings}
+        errors, feedback = closure_sequence_feedback(task, records, action_id)
+        if errors:
+            return {"status": "incomplete", "reason": "; ".join(errors),
+                    "revision": result.revision, "warnings": warnings, "sequence_review": feedback}
     return {
         "status": "valid",
         "revision": result.revision,
@@ -925,6 +920,22 @@ def result_read(
     include_history: bool = False,
 ) -> dict[str, Any]:
     binding, path, task = _binding_and_result(data_root, run_id, action_id, task_id)
+    feedback = feedback_revision = None
+    # Reserve space before compact paging. Never append unbudgeted metadata to a
+    # full page, or repeat the diagnostic on every fragment of a large record.
+    if sequence_closure(task) and (view == "legacy" or (
+            view == "compact" and not page_token and isinstance(max_chars, int)
+            and 4096 <= max_chars <= 24000)):
+        snapshot = read_result(path)
+        if snapshot.binding == binding:
+            feedback_revision = snapshot.revision
+            _, feedback = closure_sequence_feedback(task, active_records(snapshot), action_id, record_id)
+        if feedback and view == "compact":
+            reserve = len(json.dumps({"sequence_review": feedback}, ensure_ascii=False, separators=(",", ":")))
+            if max_chars - reserve >= 1000:
+                max_chars -= reserve
+            else:
+                feedback = None
     if view == "compact":
         response = read_records_compact(
             path,
@@ -946,6 +957,8 @@ def result_read(
         )
     if task.get("review_stage") == "comparison_review":
         response["routing_warnings"] = _review_routing_warnings(data_root, run_id, task, read_result(path))
+    if feedback and feedback_revision == response["revision"]:
+        response["sequence_review"] = feedback
     return response
 
 
@@ -1189,9 +1202,22 @@ def work_finish(
             with runtime_timing(data_root, run_id, identity, "work_finish", "progress_save"):
                 progress.first_finish_revisions.setdefault(action_id, int(response["revision"]))
                 save_progress(state, progress)
-        if (task.get('record_contracts') or {}).get('check') in {'behavior-check-v1', 'behavior-check-v2'}:
+        risk_check = (task.get('record_contracts') or {}).get('check') in {'behavior-check-v1', 'behavior-check-v2'}
+        closure_check = sequence_closure(task)
+        if risk_check or closure_check:
             validation = validate_source_first_result(data_root, run_id, action_id, task_id)
-            response.update(status=validation['status'], warnings=validation.get('warnings', []), validation=validation)
+            # A receipt replay may refer to an older declaration. Do not present
+            # the current revision's coordinates as a diagnosis of that receipt.
+            if closure_check and response["revision"] != validation["revision"]:
+                response.update(replayed=True, current_revision=validation["revision"])
+            else:
+                if risk_check:
+                    response["warnings"] = validation.get("warnings", [])
+                else:
+                    validation.pop("warnings", None)
+                if validation.get("sequence_review", {}).get("truncated"):
+                    validation["reason"] = "缺少时序对照依据，按 sequence_review.missing 补齐后再用 result-read 核对剩余缺项"
+                response.update(status=validation["status"], validation=validation)
         if task.get("review_stage") == "comparison_review":
             warnings = response.setdefault("warnings", [])
             warnings.extend(item for item in _review_routing_warnings(

@@ -103,6 +103,12 @@ max-chars 是接口结果载荷的分页预算，不是 CLI stdout 的严格长�
 - `result-supersede --expected-revision N --target-record-ids JSON数组 --replacement JSON对象`：原 worker 定向更正原记录，保留无关正文。先回读真实 record_id，不从用例编号推测。仅修改文本时优先用 `--edits [{"path":[],"old":"唯一原文","new":"更正文字"}]`，不同时传 replacement。完整 replacement 省略 kind 时继承同类型目标；混合类型目标必须显式指定 kind，失败不会退休原记录。
 - `work-finish --revision N`：完成语义工作后声明当前 revision 完成。diagnostics 未 ready 时在同一结果中修正；不凭回显或退出码宣称分析通过。
 
+### 定向补正的时序反馈
+
+当 `source_first_closure` 冻结了 `record_contracts.sequence_review=sequence-path-review-v1`，`work-finish` 的 `complete` 只表示已保存的声明。若 `status=incomplete`，读取 `validation.reason`。有 `validation.sequence_review` 时，按返回的 `version_set_id`（本次补正 action_id）、`unit_id` 和 `missing` 中的 `record_id`、`field` 核对最终有效流程，在同一会话提交有实际依据的普通 note。不要复用对照复审的版本集或重复提交旧声明。
+
+用 `result-read --view compact` 首页的 `sequence_review` 核对当前缺项。默认预算即可，低于 4096 字符时不附此提示。指定 `--record-id` 时只查该流程。每次最多列出 24 个坐标，`missing_count` 是缺项总数。若 `truncated=true`，按实际依据补齐这一批后再读。提交前去掉筛选核对全部有效流程，再用最新 revision 声明完成。缺少依据时如实说明，最终接收以 Graph 结算为准。
+
 ### compact 结果的完整读取
 
 `result-read --view compact` 的程序化读取使用 `--output json`，解析 JSON envelope 中的结果对象。历史对照记录仅用于读取兼容，不触发新审核任务。
