@@ -38,5 +38,5 @@
   4. `memory_corruption`：跨线程/跨进程/DMA 释放后访问踩内存、Double-Fetch、`realloc` 别名、类型混淆与空间越界写（覆盖 `memory_hazard_zones` **及全部含 `memory_anchors`（`raw_memory_op`/`string_consume`）的目标文件**，与资源轨“覆盖全部含分配/资源获取的目标文件”对称；同一文件被资源轨持有不构成内存轨跳过的理由）。
 - **四轨完备红线**：对 C/C++，**严禁因 `target`/`focus` 只提“内存泄漏”就跳过 `memory_corruption` 或其他轨道**；除非用户显式指定单轨或目标无指针/缓冲/并发共享态，四轨必齐派。
 - **启动目录隔离与防注意力饱和拆单（硬约束）**：范围同时含 `init_or_boot`（`init/`、`*_init.c`）与 `runtime` 业务文件时，`resource_lifecycle`（及大范围 `concurrency_timing`/`memory_corruption`）**严禁将 `init/` 与运行期文件混塞同单**；须按运行期业务契约闭包拆为独立高优细单（控制单单元源码规模，防超长文件族致 Worker 注意力饱和漏看冷门错误出口），`init/` 单独隔离为尾单。
-- **单主干画图与 DTS 点名认领**：仅指定 **1 个主干单元**（默认 `error_rollback`）在 `purpose` 交付模块流程（`kind=flow`，含 `sequence`/`call_graph`），其余轨注明免重复画图。每条导入的 DTS/MR/资产特征须在对应轨 `purpose` **显式写出单号/ID 归属**（泄漏→`resource_lifecycle`，踩内存/空指针/越界/未初始化/缺终止符/长度语义错位→`memory_corruption`，并发/锁/内存序→`concurrency_timing`，跨轨兜底→`error_rollback`）。
+- **单主干画图与 DTS 点名认领**：仅指定 **1 个主干单元**（默认 `error_rollback`）在 `purpose` 交付模块流程（`kind=flow`，含节点、连线与路径），其余轨注明免重复画图。每条导入的 DTS/MR/资产特征须在对应轨 `purpose` **显式写出单号/ID 归属**（泄漏→`resource_lifecycle`，踩内存/空指针/越界/未初始化/缺终止符/长度语义错位→`memory_corruption`，并发/锁/内存序→`concurrency_timing`，跨轨兜底→`error_rollback`）。
 - 每轨单元的 `owned_files`/`context_files` 须同时纳入“创建/加锁/写入”与“销毁/注销/跨流回调”两侧（只读参考放 `context_files`），严禁只看半边契约；确无某轨物理对象时方可跳过并在 `summary` 说明依据。

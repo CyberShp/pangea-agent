@@ -1,4 +1,4 @@
-"""Readable report projections of Agent-authored sequence and call-graph facts.
+"""Legacy report projections of Agent-authored sequence and call-graph facts.
 
 These are display-only extensions of a flow record. Missing or malformed data
 never rejects the flow or invents relationships. The Desktop owns SVG layout;
@@ -151,6 +151,10 @@ def _call_graph(value: Any) -> list[str]:
 
 
 def native_diagram_sections(flow: dict[str, Any]) -> list[str]:
-    """Keep optional facts visible without adding a result-write contract."""
-    return ["**时序交互**", "", *_sequence(flow.get("sequence")),
-            "**函数与变量关系**", "", *_call_graph(flow.get("call_graph"))]
+    """Keep existing legacy facts visible without placeholders for absent fields."""
+    lines = []
+    if "sequence" in flow:
+        lines.extend(["**时序交互**", "", *_sequence(flow["sequence"])])
+    if "call_graph" in flow:
+        lines.extend(["**函数与变量关系**", "", *_call_graph(flow["call_graph"])])
+    return lines

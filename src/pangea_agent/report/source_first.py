@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from pangea_agent.agent_io import atomic_replace, read_json
+from pangea_agent.diagram_contract import FLOW_ONLY_CONTRACT
 from pangea_agent.fs_paths import long_path
 from pangea_agent.graph.result_store import active_diagram_diagnostics, current_warning_degradations, read_result, supersession_map
 from pangea_agent.graph.workflow_store import run_directory
@@ -24,15 +25,18 @@ from pangea_agent.report.flow_section import flow_section_markdown
 from pangea_agent.report.branch_coverage import coverage_body, coverage_markdown
 
 
-def diagram_diagnostic_markdown(delivery: list[tuple[dict, Any]]) -> list[str]:
+def diagram_diagnostic_markdown(delivery: list[tuple[dict, Any]], *, flow_only: bool = True) -> list[str]:
     """Publish current persisted format facts, with exact authored identities."""
     lines: list[str] = []
     for action, result in delivery:
         warnings = active_diagram_diagnostics(result)
+        if flow_only:
+            warnings = [warning for warning in warnings if warning.get("diagram") == "flow"]
         if not warnings:
             continue
         if not lines:
-            lines.extend(["## 三图格式诊断", "", "以下提示保留已保存内容，不改变审核结论或运行状态。", ""])
+            title = "流程图格式诊断" if flow_only else "三图格式诊断"
+            lines.extend([f"## {title}", "", "以下提示保留已保存内容，不改变审核结论或运行状态。", ""])
         unit_id = str(action.get("task", {}).get("unit_id") or "unit")
         records = {record.record_id: record for record in result.records}
         for warning in warnings:
@@ -1130,7 +1134,8 @@ def _behavior_markdown(
         lines.extend(["## 跨单元接口声明对账", "",
                       "以下仅核对显式接口与错误码集合。差异交回原单元核查前置条件，不等同于已确认缺陷；缺记录保持待确认。", "",
                       _body_text(reconciliation), ""])
-    lines.extend(diagram_diagnostic_markdown(delivery))
+    flow_only = (scene or {}).get("record_contracts", {}).get("diagram") == FLOW_ONLY_CONTRACT
+    lines.extend(diagram_diagnostic_markdown(delivery, flow_only=flow_only))
     lines.extend(flow_section_markdown(
         [
             (str(action.get("task", {}).get("unit_id") or "unit"), active_and_retired(result)[0])
@@ -1141,6 +1146,7 @@ def _behavior_markdown(
             value, current_unit=unit_id, identifier_key=key, anchors=anchors,
         ),
         other_record_markdown=other_flow_record,
+        flow_only=flow_only,
     ))
     add_records(
         "分支用例",

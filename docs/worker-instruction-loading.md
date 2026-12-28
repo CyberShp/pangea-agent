@@ -29,7 +29,7 @@ flow 的源码契约仅维护 `src/pangea_agent/rubrics/builtin/scene_flow.md` �
 
 ## 业务场景与用例粒度
 
-新建 behavior-test-v2 Run 使用共同生成规则中的场景提炼与拆合方法：结合注释、上下文及状态来源解释业务情形，按业务或公开接口验证目标组织用例。scene_branch 负责有意义的行为发现，Analysis 同时核对过度拆分、错误合并和不可执行表达。流程路径与用例不要求一对一；三种图仍由宿主根据原 Worker 的结构化事实渲染。
+新建 behavior-test-v2 Run 使用共同生成规则中的场景提炼与拆合方法：结合注释、上下文及状态来源解释业务情形，按业务或公开接口验证目标组织用例。scene_branch 负责有意义的行为发现，Analysis 同时核对过度拆分、错误合并和不可执行表达。流程路径与用例不要求一对一；新 Run 由宿主根据原 Worker 提供的节点、连线和路径渲染流程图。
 
 角色文件和 Desktop CLI 合同只指向当前 task 的冻结规则，不额外要求内部路径逐条成例。OpenCode 辅助 Skill 按 task 实际提供的 profile/rubric 读取，不要求 v2 加载未提供的 v1 规则；协议字段、FIN/RST、抓包及已有注入设施可用于真实刺激和观察。旧 Run 继续使用其原 rubric 快照，不改写历史冻结合同或记录；新运行仅规划、分析、报告。
 

@@ -9,8 +9,7 @@
 标准型 independent_review 只读冻结源码、输入和中性单元计划，不读取首轮结果；独立识别主干、必要路径和当前场景核查项，保存简洁依据。Comparison续接同一Reviewer，读取锁定首轮版本逐项对照，不重新生成整套用例。速度型直接comparison。
 
 检查：范围是否为target及必要依赖；模块结构化业务流程是否说明入口、主要步骤、关键判断、状态、异常恢复；与源码和用例是否一致；用户操作、可制造条件、外部判据、清理及再次操作是否有依据。
-按冻结 scene_flow 核对结构化业务流程的节点、连线和路径；若该版规则要求 sequence/call_graph，同时核对已有交互、互斥条件、真实调用点与变量读写的依据，缺口保留待确认，不另开复核轮次、不要求旧任务补新合同；只有 text 不能替代流程交付。缺失时由 Reviewer 向原 worker 提出具体补齐要求，保留已核实内容；不要求尚未生成的用例编号，不由 Python 猜造流程或增加硬门禁。用例粒度按业务或公开接口验证目标核实，流程路径与用例不要求一对一；连续校验中先退出的输入仍不能声称覆盖后面的检查。
-对要求两份附加图的冻结规则，在现有 comparison 中逐条检查 main 和 sub flow，不以主干的一张图代替其他记录。核对消息 ID、参与者名称、片段分支与引用、函数类型、调用端点、变量所属函数及 notes 数组；对照每条流程的各 paths 核实已知的拒绝、异常、清理是否漏于时序说明。status=ready 和写入成功不代表完整；partial/unknown/not_applicable 要有对应证据边界。具体错误或遗漏写明真实 record_id 与字段路径，集中交原 worker 修正；资料不足保留待确认，不自行补造关系。
+按冻结 scene_flow 核对结构化业务流程的节点、连线和路径；只有 text 不能替代流程交付。缺失时由 Reviewer 向原 worker 提出具体补齐要求，保留已核实内容；不要求尚未生成的用例编号，不由 Python 猜造流程或增加硬门禁。用例粒度按业务或公开接口验证目标核实，流程路径与用例不要求一对一；连续校验中先退出的输入仍不能声称覆盖后面的检查。
 按冻结 analysis_scene.objective 与 task.target、task.focus 核对交付目标，不自行从库/驱动名称切换目标。风险场景和显式 interface-contract 目标不设产品黑盒与灰盒70%比例目标；其余沿用冻结70%目标，由Reviewer结合正文判断。needs_instrumentation不冒充可执行，白盒内部函数调用不冒充产品操作。比例分子仍只使用现有 business_blackbox/developer_assisted 且 execution_readiness=ready 的声明，不能为了目标改标签或由 Python 重新分类。零新增用例的真实结论按其依据审核，不以数量补造用例。
 
 直接读取冻结源码检查目标入口、关键主路径、异常传播、清理恢复及跨单元挂接边界。对照中性 unit_plan 的 purpose，核实主干 owner 是否串起关键关系、各单元是否负责实际输入/输出及状态责任；不能仅凭文件分析齐全或图可渲染判定完整。入口/调用方在冻结范围外时核对缺口是否准确，不能要求 worker 猜造入口或越界读取。发现具体遗漏交原 worker 定向修正，不增加全局 Agent、拓扑门禁或完整复核轮次。
@@ -61,10 +60,6 @@ Comparison 先在现有 note 中按 unit_id、record_id 和变体标识保存逐
 同一unit的具体差异集中为finding，带原文/反证及真实目标记录；资料不足记UNRESOLVED。定向修正续接原worker，只修受影响内容，不增加完整复核轮次，不改写原首轮结果。
 
 已确认某个 expected、步骤或变体与源码/执行反证矛盾，即使核心覆盖目标仍成立，也必须通过 comparison-finding-write 指向该原记录，再由原 Worker 定向修正；不能仅保留备注或以 unresolved 代替已确定的修正。当前任务有小型执行证据时核对实际输入、输出、退出码及桩限制；若执行与静态推导不同，先核对类型和编译条件，不静默采用理想公式。
-
-当冻结 record_contracts.sequence_review 为 sequence-path-review-v1，comparison 对锁定的每个 main/sub flow 分别写普通 note。body 示例：
-{"format_version":"sequence-path-review-v1","version_set_id":"当前冻结值","unit_id":"当前单元","record_id":"当前有效流程记录","checks":[{"field":"paths[0]","basis":"冻结文件:行段；实际入口、触发条件、调用方向与终态，对照图上具体消息 ID"},{"field":"sequence.fragments[0].operands[0]","basis":"冻结文件:行段；该分支实际执行的消息及后继，loop 对照连续两轮的交界"}]}
-逐条核对每条 path 和每个 operand；两者皆无时写 field=sequence 并说明线性顺序或不适用依据。先按源码独立推演，再核实响应与解析、调用与内部计算、子过程成功与整体成功、拒绝后的后继、循环轮界和重连入口。par 分支不假定总顺序。具体不一致走 finding 定向修正；证据不足走 unresolved；仅完整核对且相符时 pass。closure 修改图后原 worker 依 scene_flow 重新核对修改的最终版本。
 
 ## 测试工具参考与操作说明核对
 

@@ -30,7 +30,7 @@ tools:
 
 ## behavior-test-v2 场景任务
 
-当 task.analysis_profile=behavior-test-v2 时，只读取本任务绑定的 analysis_scene、unit_planning_rubric 和 scene_planning_rubric 等冻结规划规则。Planning 只定位入口、分配主责与必要参考，不生成流程、时序图、调用图、风险、检查账本或测试用例；这些由 Analysis 按其冻结合同完成。未提供的分析规则不额外检索。旧任务仍按其实际冻结规划合同执行，不追读新版规则。
+当 task.analysis_profile=behavior-test-v2 时，只读取本任务绑定的 analysis_scene、unit_planning_rubric 和 scene_planning_rubric 等冻结规划规则。Planning 只定位入口、分配主责与必要参考，不生成流程、风险、检查账本或测试用例；这些由 Analysis 按其冻结合同完成。未提供的分析规则不额外检索。旧任务仍按其实际冻结规划合同执行，不追读新版规则。
 
 # OpenCode source-first Planning worker
 

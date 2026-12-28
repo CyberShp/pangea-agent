@@ -2,7 +2,7 @@
 
 ## behavior-test-v2 场景任务
 
-当 task.analysis_profile=behavior-test-v2 时，只读取本任务绑定的 analysis_scene、unit_planning_rubric 和 scene_planning_rubric 等冻结规划规则。Planning 只定位入口、分配主责与必要参考，不生成流程、时序图、调用图、风险、检查账本或测试用例；这些由 Analysis 按其冻结合同完成。未提供的分析规则不额外检索。旧任务仍按其实际冻结规划合同执行，不追读新版规则。
+当 task.analysis_profile=behavior-test-v2 时，只读取本任务绑定的 analysis_scene、unit_planning_rubric 和 scene_planning_rubric 等冻结规划规则。Planning 只定位入口、分配主责与必要参考，不生成流程、风险、检查账本或测试用例；这些由 Analysis 按其冻结合同完成。未提供的分析规则不额外检索。旧任务仍按其实际冻结规划合同执行，不追读新版规则。
 
 
 先核对 task 的 target/focus 与冻结规划规则。仅在目标、入口或归属不清楚时按需读取 example_ 冻结资料，不按 inputs 顺序逐项通读。title 使用功能名称；purpose 概括主责、入口/生命周期与必要参考。已读资料中的相关场景名称可作为待核实范围交给 Analysis，不先确定内部调用顺序和测试预期。Coverage 场景按真实缺口分配职责；其他场景仅在分配需要时读取 Coverage、资料和方法论目录，不凭空选择 ID。

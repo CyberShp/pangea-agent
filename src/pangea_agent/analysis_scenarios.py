@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from pangea_agent.agent_io import read_json, write_json
+from pangea_agent.diagram_contract import FLOW_ONLY_CONTRACT
 from pangea_agent.risk_schema import RISK_FORMAT, RISK_FORMAT_V2
 from pangea_agent.risk_v2_schema import (
     CHECK_FORMAT_V2,
@@ -38,7 +39,7 @@ def scene_spec(scenario: str) -> dict:
         "analysis_rubrics": ["scene_common_generation", "scene_flow", f"scene_{name}"],
         "review_rubrics": ["scene_common_review", "scene_flow", f"scene_{name}"],
         "planning_rubrics": ["scene_planning"],
-        "record_contracts": {"risk": RISK_FORMAT, "test_case": TEST_CASE_FORMAT, "diagram": "diagram-contract-v1"},
+        "record_contracts": {"risk": RISK_FORMAT, "test_case": TEST_CASE_FORMAT},
         "presentation": {"risks": risk != "none", "coverage": coverage, "textual_flow": True},
     }
     if scenario == 'coverage-analysis':
@@ -58,7 +59,6 @@ def scene_spec(scenario: str) -> dict:
                 "check": CHECK_FORMAT_V2,
                 "review_check": "behavior-review-check-v1",
                 "test_case": TEST_CASE_FORMAT,
-                "diagram": "diagram-contract-v1",
             },
             language_rubrics={
                 role: {"c_cpp": ["c_cpp_risk_v2"], "lua": ["lua_risk_v2"]}
@@ -82,7 +82,7 @@ def scene_spec(scenario: str) -> dict:
     analysis_languages = spec.setdefault("language_rubrics", {}).setdefault("analysis", {})
     for language in ("c_cpp", "lua"):
         analysis_languages.setdefault(language, []).append(f"{language}_business_semantics")
-    spec["record_contracts"]["sequence_review"] = "sequence-path-review-v1"
+    spec["record_contracts"]["diagram"] = FLOW_ONLY_CONTRACT
     spec["record_contracts"].update(readiness="instrumentation-readiness-v1", source_facts="source-facts-v1",
                                     risk_falsifier="high-risk-caller-falsifier-v1",
                                     boundary_reconciliation="interface-boundary-reconciliation-v1")

@@ -367,6 +367,8 @@ def _flow_body(
     entry: _FlowEntry,
     diagram_assets: dict[str, str],
     reference: ReferenceFn,
+    *,
+    flow_only: bool = True,
 ) -> list[str]:
     flow = entry.flow
     lines: list[str] = []
@@ -415,7 +417,8 @@ def _flow_body(
         lines.append(f"> 图形提示：{warning}")
     if warnings:
         lines.append("")
-    lines.extend(native_diagram_sections(flow))
+    if not flow_only:
+        lines.extend(native_diagram_sections(flow))
     lines.extend(_evidence_block(entry))
     return lines
 
@@ -451,6 +454,7 @@ def flow_section_markdown(
     diagram_assets: dict[str, str],
     reference: ReferenceFn,
     other_record_markdown: Callable[[str, Any], list[str]],
+    flow_only: bool = True,
 ) -> list[str]:
     """生成“模块流程说明”章节；delivery 为 (unit_id, 有效记录) 列表。"""
     entries, broken, others = _collect(delivery)
@@ -473,7 +477,7 @@ def flow_section_markdown(
         lines.extend([
             f"### `{entry.unit_id}` · {entry.flow_id} {entry.title} {badge} <!--pangea-record:{entry.anchor}-->",
             "",
-            *_flow_body(entry, diagram_assets, reference),
+            *_flow_body(entry, diagram_assets, reference, flow_only=flow_only),
         ])
     for item in broken:
         lines.extend([

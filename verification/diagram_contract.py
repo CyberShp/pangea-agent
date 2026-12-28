@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pangea_agent.diagram_contract import DIAGRAM_CONTRACT, diagram_diagnostics
+from pangea_agent.diagram_contract import DIAGRAM_CONTRACT, FLOW_ONLY_CONTRACT, diagram_diagnostics
 from pangea_agent.flow_schema import uses_declared_main_paths
 from pangea_agent.graph.result_store import (
     ResultStoreError, active_diagram_diagnostics, active_records, append_records,
@@ -45,12 +45,33 @@ def candidate(case):
 
 
 class DiagramContractChecks(unittest.TestCase):
+    def test_flow_only_has_no_attachment_checks_and_retains_flow_warnings(self):
+        body = deepcopy(FIXTURE["base"])
+        body.pop("sequence")
+        body["call_graph"] = "invalid-legacy-data"
+        self.assertEqual(diagram_diagnostics(body, strict=True), [])
+        body.pop("title")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "result.json"
+            binding = SourceBinding(data_root=td, run_id="run", action_id="analysis", task_id="worker")
+            initialize_result(path, binding)
+            response = append_records(path, binding, 0, [{"kind": "flow", "body": body}],
+                                      record_contracts={"diagram": FLOW_ONLY_CONTRACT})
+            self.assertEqual([(d["contract_version"], d["diagram"], d["field"], d["code"])
+                              for d in response["diagram_diagnostics"]],
+                             [("flow-only-v1", "flow", "title", "missing_field")])
+            self.assertIn("diagram_repair_hint", response)
+            self.assertEqual(read_result(path).records[0].body, body)
+            from pangea_agent.report.source_first import diagram_diagnostic_markdown
+            lines = diagram_diagnostic_markdown([({"task": {"unit_id": "u"}}, read_result(path))], flow_only=True)
+            self.assertEqual(lines[0], "## 流程图格式诊断")
+
     def test_shared_fixtures(self):
         for case in FIXTURE["cases"]:
             with self.subTest(case=case["name"]):
                 body = candidate(case)
                 original = deepcopy(body)
-                diagnostics = diagram_diagnostics(body, strict=case["strict"])
+                diagnostics = diagram_diagnostics(body, strict=case["strict"], contract=DIAGRAM_CONTRACT)
                 self.assertEqual([[item[key] for key in ("diagram", "field", "code", "classification")]
                                   for item in diagnostics], case["expected"])
                 self.assertEqual(body, original)
@@ -174,7 +195,7 @@ class DiagramContractChecks(unittest.TestCase):
         self.assertEqual(len(active_diagram_diagnostics(saved)), 2)
         from pangea_agent.report.source_first import diagram_diagnostic_markdown
         report = "\n".join(diagram_diagnostic_markdown([
-            (dict(progress["actions"][first], task=task), saved)]))
+            (dict(progress["actions"][first], task=task), saved)], flow_only=False))
         self.assertIn('"record_id": "rec-000001"', report)
         self.assertIn('"record_id": "rec-000002"', report)
         self.assertIn("call_graph.variables[0].writes", report)
@@ -198,12 +219,13 @@ def compare_js(plugin_root):
     script = """import { readFileSync } from 'node:fs';
 const { diagramDiagnostics } = await import(process.argv[1]);
 const fixture = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const outputs = fixture.cases.map(c => {const body = structuredClone(fixture.base);
+const outputs = [fixture.contract, "flow-only-v1"].flatMap(contract => fixture.cases.map(c => {const body = structuredClone(fixture.base);
 for (const [path,value] of c.patch) {const keys=path.split('.'); let row=body; for (const key of keys.slice(0,-1)) row=row[key]; row[keys.at(-1)]=value;}
-return diagramDiagnostics(body,{strict:c.strict});}); process.stdout.write(JSON.stringify(outputs));"""
+return diagramDiagnostics(body,{strict:c.strict,contract});})); process.stdout.write(JSON.stringify(outputs));"""
     output = subprocess.check_output(["node", "--input-type=module", "-e", script,
                                       (Path(plugin_root) / "src" / "diagram-contract.js").resolve().as_uri(), str(FIXTURE_PATH)], text=True, encoding="utf-8")
-    expected = [diagram_diagnostics(candidate(case), strict=case["strict"]) for case in FIXTURE["cases"]]
+    expected = [diagram_diagnostics(candidate(case), strict=case["strict"], contract=contract)
+                for contract in (DIAGRAM_CONTRACT, FLOW_ONLY_CONTRACT) for case in FIXTURE["cases"]]
     assert json.loads(output) == expected, "Python/JavaScript full diagnostic payloads differ"
     assert FIXTURE_PATH.read_bytes() == (Path(plugin_root) / "tests" / "fixtures" / FIXTURE_PATH.name).read_bytes()
     print(f"Python/JS payload parity: {len(expected)} fixtures; copied fixtures byte-identical")

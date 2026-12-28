@@ -1,0 +1,58 @@
+{
+  "format_version": "behavior-flow-v1",
+  "flow_id": "web:src/login.c:login_handler:login",
+  "layout_version": "stable-v1",
+  "main_path_ids": ["login-success"],
+  "title": "用户登录",
+  "description": "用户提交凭据，经鉴权后建立会话；失败时按原因返回。",
+  "role": "main",
+  "attach_to": null,
+  "nodes": [
+    {"id": "submit", "semantic_key": "web:src/login.c:login_handler:submit|entry", "kind": "entry", "label": "提交用户名和密码", "description": "login_handler 接收请求", "source_evidence": ["web:src/login.c:20"]},
+    {"id": "verify", "semantic_key": "web:src/login.c:check_password:compare|decision", "kind": "branch", "label": "校验密码", "description": "check_password 比对哈希"},
+    {"id": "rejected", "semantic_key": "web:src/login.c:login_handler:reject_credentials|rejection", "kind": "error", "label": "登录被拒绝", "description": "凭据不匹配，不建立本次会话"},
+    {"id": "session", "semantic_key": "web:src/login.c:login_handler:create_session|success", "kind": "exit", "label": "建立会话", "description": "写入 session 表并返回 token"}
+  ],
+  "edges": [
+    {"edge_id": "submit-verify", "source_step_key": "submit", "target_step_key": "verify", "condition": ""},
+    {"edge_id": "verify-success", "source_step_key": "verify", "target_step_key": "session", "condition": "密码匹配"},
+    {"edge_id": "verify-rejected", "source_step_key": "verify", "target_step_key": "rejected", "condition": "密码不匹配"}
+  ],
+  "paths": [
+    {"path_id": "login-success", "title": "正常登录", "condition": "密码正确", "node_ids": ["submit", "verify", "session"], "edge_ids": ["submit-verify", "verify-success"], "explanation": "凭据匹配后建立本次会话", "case_ids": []},
+    {"path_id": "login-rejected", "title": "拒绝错误凭据", "condition": "密码不匹配", "node_ids": ["submit", "verify", "rejected"], "edge_ids": ["submit-verify", "verify-rejected"], "explanation": "拒绝本次登录，不创建会话", "case_ids": []}
+  ],
+  "source_evidence": ["web:src/login.c:20-88"],
+  "sequence": {
+    "format_version": "sequence-v1",
+    "title": "登录请求与响应",
+    "status": "ready",
+    "participants": [
+      {"id": "client", "label": "客户端", "description": "提交登录请求"},
+      {"id": "service", "label": "登录服务", "description": "校验凭据并建立会话"}
+    ],
+    "messages": [
+      {"id": "request", "from": "client", "to": "service", "label": "提交凭据", "kind": "call", "source_evidence": ["web:src/login.c:20"]},
+      {"id": "accepted", "from": "service", "to": "client", "label": "返回会话 token", "kind": "return", "source_evidence": ["web:src/login.c:70"]},
+      {"id": "denied", "from": "service", "to": "client", "label": "返回凭据不匹配", "kind": "return", "source_evidence": ["web:src/login.c:35"]}
+    ],
+    "fragments": [{"id": "login-result", "kind": "alt", "label": "凭据校验结果", "operands": [
+      {"condition": "密码匹配", "message_ids": ["accepted"]},
+      {"condition": "密码不匹配", "message_ids": ["denied"]}
+    ]}],
+    "notes": ["静态源码交互说明，不代表已执行登录测试"]
+  },
+  "call_graph": {
+    "format_version": "call-graph-v1",
+    "title": "登录调用与校验结果",
+    "status": "partial",
+    "root": "login_handler",
+    "functions": [
+      {"id": "login_handler", "kind": "function", "label": "login_handler", "signature": "int login_handler(req_t *req)", "file": "src/login.c", "line": 20},
+      {"id": "check_password", "kind": "function", "label": "check_password", "signature": "bool check_password(const char *user, const char *pw)", "file": "src/auth.c", "line": 41}
+    ],
+    "calls": [{"from": "login_handler", "to": "check_password", "file": "src/login.c", "line": 33, "args": ["req->user → user", "req->password → pw"], "returns": "ok"}],
+    "variables": [{"function": "login_handler", "name": "ok", "reads": ["req->user", "req->password"], "compute": "check_password(req->user, req->password)", "writes": "ok", "line": 33}],
+    "notes": ["这里只展示已读取的登录调用点，后续会话存储实现待确认"]
+  }
+}

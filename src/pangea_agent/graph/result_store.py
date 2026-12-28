@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator
 
 from pangea_agent.agent_io import read_json, write_json
 from pangea_agent.flow_schema import check_flow_structure, flow_stability_warnings, format_flow_errors
-from pangea_agent.diagram_contract import DIAGRAM_CONTRACT, diagram_diagnostics
+from pangea_agent.diagram_contract import DIAGRAM_CONTRACT, FLOW_ONLY_CONTRACT, diagram_diagnostics
 from pangea_agent.risk_schema import RISK_FORMAT, RISK_FORMAT_V2, check_risk_structure, format_risk_errors
 from pangea_agent.test_case_schema import TEST_CASE_FORMAT, check_test_case_structure, format_test_case_errors
 from pangea_agent.contract_context import ContractContext
@@ -103,9 +103,10 @@ def _check_existing_record_contract(
                     for message in flow_stability_warnings(body)]
         # Only tasks that froze this contract receive new diagnostics. Historical
         # records remain readable under their original rubric without new gates.
-        if (record_contracts or {}).get("diagram") == DIAGRAM_CONTRACT:
+        diagram_contract = (record_contracts or {}).get("diagram")
+        if diagram_contract in (FLOW_ONLY_CONTRACT, DIAGRAM_CONTRACT):
             warnings.extend({"record_index": offset, **item}
-                            for item in diagram_diagnostics(body, strict=True))
+                            for item in diagram_diagnostics(body, strict=True, contract=diagram_contract))
         return warnings
     elif kind == "risk" and (record_contracts or {}).get("risk") == RISK_FORMAT:
         errors = check_risk_structure(body)

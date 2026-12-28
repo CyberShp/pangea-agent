@@ -1,24 +1,20 @@
-# 三图格式诊断与修正
+# 流程图格式诊断与修正
 
-`diagram-contract-v1` 只在新 task 的 `record_contracts.diagram` 中冻结。Python
-`diagram_contract.diagram_diagnostics` 与 companion `src/diagram-contract.js` 的
-`diagramDiagnostics` 使用同名 fixture；完整诊断 payload 由
-`verification/diagram_contract.py --js-root <companion目录>` 比较。
+新场景在 `record_contracts.diagram` 冻结 `flow-only-v1`。分析只交付 `behavior-flow-v1` 的节点、连线、路径和证据，由宿主渲染流程图。新任务不分配额外的图表复核合同，写入响应、补正提示和报告只显示流程图诊断。读取含旧字段的正文时保留原始记录，不据此追加绘图或核对任务。
 
-诊断只判断对象/数组/字符串、枚举、ID、引用、片段的连续占用区间与已声明消息顺序。
-不判断业务分支是否完整、源码理解是否正确，也不创造节点、消息、变量或源码依据。
-已有 flow 写入格式检查保持原有规则，附图诊断不新增拒写条件。
+Python `diagram_contract.diagram_diagnostics` 与 Companion `src/diagram-contract.js` 的 `diagramDiagnostics` 根据同一冻结合同工作。使用 `verification/diagram_contract.py --js-root <companion目录>` 对照新旧两套合同的完整诊断结果。
+
+`flow_schema.check_flow_structure` 继续执行写入格式检查。业务流程的字段类型、枚举、ID 和引用诊断沿用原规则。路径稳定性另由 `flow_stability_warnings` 检查。Python 不判定语义完整性或补写业务内容。
 
 | classification | 含义 | 处理 |
 | --- | --- | --- |
 | invalid | 确定性字段类型、枚举或引用不符 | warning，保存原值，本轮提示原 worker 局部修正 |
 | valid_but_unsupported | 已知合法的旧文字流程不能绘制为结构图 | info，展示能力边界，不追责旧 worker |
-| unknown | 未知格式版本，或 worker 明确声明 partial/unknown/not_applicable | info，保留原结论，不假设合法或完成 |
-| missing | 新冻结合同字段或附图未提供 | info，保留已有结果，请原 worker 确认 |
+| unknown | 未知格式版本 | info，保留原结论，不假设合法或完成 |
+| missing | 当前合同要求的流程字段未提供 | info，保留已有结果，请原 worker 确认 |
 
-消息数组的片段占用区间必须连续且互不重叠；互斥/并行 operand 的声明顺序与数组中各分支
-存放顺序互相独立。布局按 operand 声明分别展示，原 messages 不改写。
-旧 writes 字符串数组逐项展示；新冻结合同提示 writes 应为字符串。
+旧任务显式冻结 `diagram-contract-v1` 时继续使用原诊断。旧任务已有的 `sequence-path-review-v1` 仍按原冻结规则处理。没有声明合同的历史数据不追补诊断。已有报告和源记录不改写。
+
 显式 `main_path_ids` 数组或 `layout_version=stable-v1` 均使用声明主路径，不以 paths[0] 推测。
 
 保存到 result.warnings 的每条诊断含 `kind=diagram_format_diagnostic`、contract_version、

@@ -1,4 +1,4 @@
-"""Advisory diagram-contract-v1 checks. Never judge business completeness.
+"""Advisory checks for business flows and frozen legacy diagram records. Never judge business completeness.
 
 Keep classifications/fields/codes aligned with companion/diagram-contract.js.
 Old frozen contracts are read tolerantly; no check here rejects a write.
@@ -7,21 +7,24 @@ from __future__ import annotations
 
 from typing import Any
 
-DIAGRAM_CONTRACT = "diagram-contract-v1"
+FLOW_ONLY_CONTRACT = "flow-only-v1"
+DIAGRAM_CONTRACT = "diagram-contract-v1"  # Frozen legacy tasks only.
 FORMATS = {"flow": "behavior-flow-v1", "sequence": "sequence-v1", "call_graph": "call-graph-v1"}
 STATUSES = ("ready", "partial", "unknown", "not_applicable")
 
 
-def diagram_diagnostics(body: Any, *, strict: bool = False) -> list[dict[str, Any]]:
+def diagram_diagnostics(
+    body: Any, *, strict: bool = False, contract: str = FLOW_ONLY_CONTRACT,
+) -> list[dict[str, Any]]:
     """Return field-level presentation diagnostics without changing authored facts.
 
-    strict means the current task explicitly froze diagram-contract-v1. It only
-    enables missing-field hints and the new writes:string contract, never gates.
+    Only an explicit legacy contract inspects additional diagram fields.
+    Strict field checks are advisory and never block a write.
     """
     out: list[dict[str, Any]] = []
 
     def emit(diagram, field, code, message, classification="invalid"):
-        out.append({"kind": "diagram_format_diagnostic", "contract_version": DIAGRAM_CONTRACT,
+        out.append({"kind": "diagram_format_diagnostic", "contract_version": contract,
                     "diagram": diagram, "field": field, "code": code,
                     "classification": classification,
                     "severity": "warning" if classification == "invalid" else "info",
@@ -80,7 +83,8 @@ def diagram_diagnostics(body: Any, *, strict: bool = False) -> list[dict[str, An
     if not isinstance(body, dict):
         emit("flow", "body", "invalid_type", "流程 body 必须是 object；原值保留")
         return out
-    for diagram in FORMATS:
+    diagrams = FORMATS if contract == DIAGRAM_CONTRACT else ("flow",)
+    for diagram in diagrams:
         value = body if diagram == "flow" else body.get(diagram)
         where = "" if diagram == "flow" else diagram
         if value is None:

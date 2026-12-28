@@ -31,7 +31,8 @@ class ObjectiveContracts(unittest.TestCase):
                 scene = freeze_scene(Path(td), contract)
                 self.assertEqual(scene["objective"], objective)
                 self.assertEqual(scene["presentation"]["blackbox_target"], objective == "product-behavior")
-                self.assertEqual(scene["record_contracts"]["diagram"], "diagram-contract-v1")
+                self.assertEqual(scene["record_contracts"]["diagram"], "flow-only-v1")
+                self.assertNotIn("sequence_review", scene["record_contracts"])
         with self.assertRaises(ValueError):
             TaskContract.model_validate({**base, "analysis_settings": {**base["analysis_settings"], "objective": "auto"}})
 
@@ -79,6 +80,8 @@ class ObjectiveContracts(unittest.TestCase):
                 finish(planning, "planner", planned["revision"])
                 analysis = next(a for a in actions() if a["role"] == "analysis")
                 assert_goal(task(analysis))
+                self.assertEqual(task(analysis)["record_contracts"]["diagram"], "flow-only-v1")
+                self.assertNotIn("sequence_review", task(analysis)["record_contracts"])
                 bind_action(td, run_id, analysis["action_id"], "original-worker")
                 written = result_write(td, run_id, analysis["action_id"], "original-worker", expected_revision=0,
                                        records=[{"kind": "note", "body": "Caller outside frozen boundary; retain unresolved evidence gap."}])
