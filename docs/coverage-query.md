@@ -2,18 +2,18 @@
 
 在 Desktop「新建分析 → 分析资料 → 从内网查询覆盖率」填写产品、C 版本、模块和可选 B 版本，点击「查询并加入本次分析」。成功或部分成功的查询会生成 Coverage 资产并自动选中，无需上传文件。
 
-查询使用安装目录已有的私有 Skill，不把内网脚本、地址或凭据放进源码仓库：
+查询使用安装版工作数据目录内的完整私有技能包，内网脚本、地址及凭据不进入源码仓库。
 
 ```text
-<PANGEA 解压目录>/local-skills/coverage-query/SKILL.md
-<PANGEA 解压目录>/local-skills/coverage-query/scripts/coverage_query.py
+<工作数据目录>/instances/workbench/local-skills/coverage-query/SKILL.md
+<工作数据目录>/instances/workbench/local-skills/coverage-query/scripts/coverage_query.py
 ```
 
-Desktop 通过 `PANGEA_LOCAL_SKILLS_ROOT` 传入 `local-skills` 路径。`system capabilities` 返回 `coverage_query_skill.available`；安装 Skill 后刷新工作台即可重新检测。
+已有私有技能目录可在启动工作台前通过 `PANGEA_LOCAL_SKILLS_ROOT` 指定绝对路径，其下应有 `coverage-query` 子目录。Skills 中的单文件技能不包含查询脚本。`system capabilities` 返回 `coverage_query_skill.available`、`root_path` 和 `missing_files`。安装 Skill 后刷新工作台即可重新检测。
 
 ## 查询约定
 
-`assets query-coverage` 使用当前 Python 执行一次 `coverage_query.py combined --product <产品> --version <C版本> --module <模块> [--b-version <B版本>]`。与 codetalks-skill 一样，参数按原文分开传入，由私有 Skill 负责平台名称匹配，不自行拼接产品前缀。
+`assets query-coverage` 使用当前 Python 执行一次 `coverage_query.py combined --product <产品> --version <C版本> --scope <模块> [--b-version <B版本>]`。与 codetalks-skill 一样，参数按原文分开传入，由私有 Skill 负责平台名称匹配，不自行拼接产品前缀。
 
 - 接受 UTF-8 / UTF-8 BOM 的 combined JSON，保留原始 stdout、stderr 和查询参数。
 - 保留 auto/summary 来源、函数/行/分支明细、missing、warnings 与 query_resolution。

@@ -15,12 +15,21 @@ from pangea_agent.agent_io import write_json
 
 def local_query_skill() -> dict:
     value = os.environ.get("PANGEA_LOCAL_SKILLS_ROOT")
-    root = Path(value).resolve() / "coverage-query" if value else None
+    root = Path(value).absolute() / "coverage-query" if value and Path(value).is_absolute() else None
+    required = ("SKILL.md", "scripts/coverage_query.py")
+    missing = []
+    for item in required:
+        try:
+            if root is not None and (root / item).is_file():
+                continue
+        except (OSError, ValueError):
+            pass  # An offline optional package must not break system capabilities.
+        missing.append(item)
     return {
-        "available": bool(root and (root / "SKILL.md").is_file()
-                          and (root / "scripts/coverage_query.py").is_file()),
+        "available": not missing,
         "root_path": str(root) if root else None,
-        "placement": "<PANGEA 解压目录>/local-skills/coverage-query",
+        "placement": str(root) if root else "请设置 PANGEA_LOCAL_SKILLS_ROOT 并在其下放置 coverage-query",
+        "missing_files": missing,
     }
 
 
@@ -42,7 +51,7 @@ def query_coverage(data_root: str, query: dict, *, timeout: float = 300) -> dict
     query = {**query, "b_version": query.get("b_version", ""), "recursive": query.get("recursive", True), "source": query.get("source") or "summary"}
     capability = local_query_skill()
     if not capability["available"]:
-        raise ValueError(f"请放入覆盖率查询 Skill：{capability['placement']}")
+        raise ValueError(f"覆盖率技能目录 {capability['placement']} 缺少或无法读取 {', '.join(capability['missing_files'])}")
     folder = Path(data_root).resolve() / "coverage" / "queries" / uuid4().hex
     folder.mkdir(parents=True)
     write_json(folder / "query.json", query)
@@ -152,7 +161,13 @@ def collect_pages(argv: list[str], folder: Path, timeout: float) -> tuple[dict, 
                         seen_dirs.add(item)
                         combined_dirs.append(item)
                 merged_scope["matched_dirs"] = combined_dirs
+            # The parser selects the schema by presence of the nested uncovered
+            # object. Never manufacture it for paginated legacy reports.
+            if isinstance(merged.get("uncovered"), dict) != isinstance(page.get("uncovered"), dict):
+                raise ValueError("覆盖率分页格式不一致，未合并不同格式的报告")
             for section, kinds in (("uncovered", ("functions", "lines", "branches")), ("indeterminate", ("branches",))):
+                if section not in page:
+                    continue
                 for kind in kinds:
                     merged.setdefault(section, {}).setdefault(kind, []).extend(page.get(section, {}).get(kind, []))
             for key in ("uncovered_functions", "uncovered_lines", "uncovered_branches", "missing", "warnings"):
