@@ -39,10 +39,10 @@ from pangea_agent.dts_patterns import (
 from pangea_agent.report import reports_are_complete
 
 
-def system_capabilities(data_root: str) -> dict:
+def system_capabilities(data_root: str, *, coverage_skill_root: str | None = None) -> dict:
     from pangea_agent.analysis_scenarios import PROFILE, scene_options
     return {
-        "coverage_query_skill": local_query_skill(),
+        "coverage_query_skill": local_query_skill(coverage_skill_root),
         "workflow_versions": ["legacy-v1", "source-first-v1"],
         "source_first": {
             "version": "source-first-v1",

@@ -6,7 +6,7 @@
 
 1. 先读 `analysis_scene`、`planning_metadata` 中的 `risk_topology_overview`（已按运行态 `phase_hint="runtime"`、高危未清理出口 `uncleaned_exit_slices` 与全局分配优先排序，`init_or_boot` 排在末位）与 `risk_topology_summary`（C/C++ 与 Lua 四轨结构索引；Python/Shell 直接读源码）。
 2. 再读 `dts_context`（冻结历史故障库、`homologous_dts`、`requested_dts_ids`、`requested_mr_urls`），并核对 `asset_candidates` 与 `methodology_catalog`：
-   - **MCP 精准取证（绝不按模块盲搜）**：`requested_dts_ids` 或 `requested_mr_urls` 非空时：① 若会话挂载 `DTS-mcp`/`codehub-mcp`，逐单读取详情、MR 链接与真实 Diff；② 提炼四要素：**`buggy_skeleton`（以“[数据/状态] 到达 [危险操作] 时缺少 [必需保护]”凝练不变量破坏根因）**、**`fixed_guard`**、**`already_fixed_check`（老单已修复免疫判据）**，以及**同源变种四轴线索（① 语义同族/兄弟命令/对称清理接口；② 布尔条件反转或返回约定背离；③ `0`/`NULL`/负转无符号边界；④ 命名/注释与实现语义背离）**；③ 存为全局 `kind=note`（`relates_to=[]`）并在派单时点名唯一负责轨；④ 未挂载 MCP 或拉取失败时**严禁编造 Diff**，改消费 `dts_context.homologous_dts`/`matched_patterns` 并写 `kind=unresolved` 注明原因。
+   - **MCP 精准取证（绝不按模块盲搜）**：`requested_dts_ids` 或 `requested_mr_urls` 非空时：① 若会话挂载读单或差异查询服务（默认 `DTS-mcp`/`codehub-mcp`，以本次宿主映射为准），逐单读取详情、MR 链接与真实 Diff；② 提炼四要素：**`buggy_skeleton`（以“[数据/状态] 到达 [危险操作] 时缺少 [必需保护]”凝练不变量破坏根因）**、**`fixed_guard`**、**`already_fixed_check`（老单已修复免疫判据）**，以及**同源变种四轴线索（① 语义同族/兄弟命令/对称清理接口；② 布尔条件反转或返回约定背离；③ `0`/`NULL`/负转无符号边界；④ 命名/注释与实现语义背离）**；③ 存为全局 `kind=note`（`relates_to=[]`）并在派单时点名唯一负责轨；④ 未挂载 MCP 或拉取失败时**严禁编造 Diff**，改消费 `dts_context.homologous_dts`/`matched_patterns` 并写 `kind=unresolved` 注明原因。
    - **资产与方法论挂接**：将已选 `asset_candidates` 的 `candidate_id` 填入对应单元 `asset_item_ids`，匹配的 `methodology_catalog` 真实 ID 填入 `methodology_ids`。
 
 ## 二、构建全局四轨底图（`kind=note`，`format_version=risk-blueprint-v1`）

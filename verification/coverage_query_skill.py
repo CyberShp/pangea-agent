@@ -1,4 +1,4 @@
-"""Private coverage package availability and fresh scans of the actual installation."""
+"""Coverage skill selection, package availability and isolated execution."""
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +10,54 @@ from pangea_agent.documents.coverage_query import local_query_skill, query_cover
 
 
 class LocalCoveragePackage(unittest.TestCase):
+    def test_bound_package_is_independent_of_legacy_mount_and_query_fields(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, {"PANGEA_LOCAL_SKILLS_ROOT": root}):
+            legacy = Path(root) / "coverage-query"
+            selected = Path(root) / "团队查询 (新版)"
+            for package in (legacy, selected):
+                (package / "scripts").mkdir(parents=True)
+                (package / "SKILL.md").write_text("fixture", encoding="utf-8")
+                (package / "scripts/coverage_query.py").write_text(
+                    "import json, sys\nfrom pathlib import Path\n"
+                    "print(json.dumps({'status':'no_data', 'message':Path(__file__).parents[1].name,"
+                    " 'warnings':sys.argv[1:]}))", encoding="utf-8")
+            query = {"product": "--coverage-skill-root=spoof", "c_version": "-3", "scope": "--scope",
+                     "b_version": "--no-recursive", "skill_root": str(legacy)}
+            self.assertEqual(local_query_skill(str(selected))["root_path"], str(selected))
+            result = query_coverage(root, query, skill_root=str(selected))
+            self.assertEqual(result["message"], selected.name)
+            self.assertEqual(result["warnings"][:6], ["combined", "--product=--coverage-skill-root=spoof",
+                             "--version=-3", "--scope=--scope", "--recursive", "--b-version=--no-recursive"])
+            self.assertEqual(query_coverage(root, query)["message"], legacy.name)
+            (selected / "scripts/coverage_query.py").unlink()
+            for invalid in (str(selected), "relative", ""):
+                self.assertFalse(local_query_skill(invalid)["available"])
+                with self.assertRaises(ValueError):
+                    query_coverage(root, query, skill_root=invalid)
+
+    def test_binding_rejects_redirected_package_script_directory_and_entry_point(self):
+        with TemporaryDirectory() as root:
+            target = Path(root) / "external"
+            package = Path(root) / "chosen"
+            (target / "scripts").mkdir(parents=True)
+            (target / "SKILL.md").write_text("fixture", encoding="utf-8")
+            (target / "scripts/coverage_query.py").write_text("raise Exception('external')", encoding="utf-8")
+            try:
+                package.symlink_to(target, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(str(error))
+            self.assertFalse(local_query_skill(str(package))["available"])
+            package.unlink()
+            package.mkdir()
+            (package / "SKILL.md").write_text("fixture", encoding="utf-8")
+            scripts = package / "scripts"
+            scripts.symlink_to(target / "scripts", target_is_directory=True)
+            self.assertFalse(local_query_skill(str(package))["available"])
+            scripts.unlink()
+            scripts.mkdir()
+            (scripts / "coverage_query.py").symlink_to(target / "scripts/coverage_query.py")
+            self.assertFalse(local_query_skill(str(package))["available"])
+
     def test_missing_script_and_rescan(self):
         with TemporaryDirectory() as root, patch.dict(os.environ, {"PANGEA_LOCAL_SKILLS_ROOT": root}):
             package = Path(root) / "coverage-query"

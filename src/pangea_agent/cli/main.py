@@ -100,6 +100,7 @@ def main() -> None:
     asset_commands = assets.add_subparsers(dest="asset_command", required=True)
     coverage_query = asset_commands.add_parser("query-coverage")
     coverage_query.add_argument("--data-root", default="pangea-data")
+    coverage_query.add_argument("--coverage-skill-root")
     coverage_query.add_argument("--product", required=True)
     coverage_query.add_argument("--version", required=True)
     coverage_query.add_argument("--module", default="")
@@ -276,6 +277,7 @@ def main() -> None:
     system_commands = system.add_subparsers(dest="system_command", required=True)
     capabilities = system_commands.add_parser("capabilities")
     capabilities.add_argument("--data-root", default="pangea-data")
+    capabilities.add_argument("--coverage-skill-root")
 
     adapter = sub.add_parser("adapter")
     adapter_commands = adapter.add_subparsers(dest="adapter_command", required=True)
@@ -561,7 +563,7 @@ def main() -> None:
                     "product": args.product, "c_version": args.version,
                     "module": args.module, "scope": args.scope, "recursive": not args.no_recursive,
                     "source": args.source, "b_version": args.b_version,
-                }))
+                }, skill_root=args.coverage_skill_root))
             elif args.asset_command == "import":
                 source_arg = args.path[0] if len(args.path) == 1 else args.path
                 result = import_asset(args.data_root, source_arg, args.type, args.title)
@@ -678,7 +680,7 @@ def main() -> None:
             raise SystemExit(1) from exc
     elif args.command == "system":
         try:
-            print_success(system_capabilities(args.data_root))
+            print_success(system_capabilities(args.data_root, coverage_skill_root=args.coverage_skill_root))
         except Exception as exc:
             print_error(exc)
             raise SystemExit(1) from exc
