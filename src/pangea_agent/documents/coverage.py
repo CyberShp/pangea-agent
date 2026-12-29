@@ -268,7 +268,7 @@ def parse_coverage_combined(path: Path) -> dict:
     return {"records": records if data["status"] in {"success", "partial"} else [],
             "warnings": warnings,
             "acquisition": {**{key: data.get(key) for key in
-                            ("status", "message", "sources", "missing", "query_input", "query_resolution",
+                            ("status", "message", "sources", "missing", "query_input", "query_resolution", "query_identity",
                              "scope", "summary", "snapshot", "source_semantics", "pagination")},
                             "scope": scope or data.get("scope"),
                             "selected_source": selected if modern else None}}

@@ -1,9 +1,36 @@
 """Advisory reference facts only; workers decide applicability and triggering."""
 from __future__ import annotations
 
-from collections import Counter
-
 COVERAGE_REFERENCE_CONTRACT = "coverage-reference-v1"
+
+
+def coverage_index(gaps: object) -> dict[str, list[dict]] | None:
+    """A missing or malformed input cannot establish a count of zero."""
+    if not isinstance(gaps, list):
+        return None
+    index = {}
+    for gap in gaps:
+        key = gap.get("coverage_id") if isinstance(gap, dict) else None
+        if not isinstance(key, str) or not key.strip():
+            return None
+        index.setdefault(key, []).append(gap)
+    return index
+
+
+def coverage_target(ref: object, candidates: list[dict]) -> dict | None:
+    """Resolve duplicate IDs only by explicit frozen location, never by order."""
+    def location(row, field):
+        value = (row.get("path") or row.get("file_path")) if field == "path" else row.get(field)
+        if (isinstance(value, str) and value.strip()) or type(value) is int:
+            return str(value)
+        return None
+
+    if isinstance(ref, dict):
+        for field in ("asset_id", "repo_id", "path", "line", "function"):
+            value = location(ref, field)
+            if value is not None:
+                candidates = [row for row in candidates if location(row, field) == value]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def coverage_reference_diagnostics(kind: str, body: object, gaps: object) -> list[dict]:
@@ -23,10 +50,8 @@ def coverage_reference_diagnostics(kind: str, body: object, gaps: object) -> lis
         warnings.append({"kind": "coverage_reference_hint", "code": code,
                          "field": location, "message": message})
 
-    if not isinstance(gaps, list) or any(
-        not isinstance(row, dict) or not isinstance(row.get("coverage_id"), str)
-        or not row["coverage_id"].strip() for row in gaps
-    ):
+    known = coverage_index(gaps)
+    if known is None:
         warn("coverage_context_unavailable", field,
              "冻结 coverage-gaps 缺失、不可读取或形态错误，不能核实引用；不等于零缺口，原文保留。")
         return warnings
@@ -36,7 +61,6 @@ def coverage_reference_diagnostics(kind: str, body: object, gaps: object) -> lis
     if not values and required:
         warn("missing_coverage_reference", field,
              f"{field} 未声明冻结缺口引用；这不证明用例无效，请核对具体缺口依据，必要时修正原记录；允许零新增用例。")
-    known = Counter(row["coverage_id"] for row in gaps)
     for index, value in enumerate(values):
         reference = value.get("coverage_id") if isinstance(value, dict) and field == "coverage_refs" else value
         location = f"{field}[{index}]"
@@ -45,7 +69,11 @@ def coverage_reference_diagnostics(kind: str, body: object, gaps: object) -> lis
         elif reference not in known:
             warn("unknown_coverage_reference", location,
                  f"{location}={reference} 不在本次冻结 coverage-gaps 中；不能据此确认零覆盖目标，请原 worker 核对。")
-        elif known[reference] > 1:
+        elif coverage_target(value, known[reference]) is not None:
+            continue
+        elif len(known[reference]) > 1:
             warn("duplicate_reference_target", location,
                  f"{location}={reference} 在冻结 coverage-gaps 中对应多条记录，引用目标不唯一；请原 worker 核对，原文保留。")
+        else:
+            warn("coverage_location_mismatch", location, f"{location}={reference} 的定位信息与冻结缺口不一致。")
     return warnings

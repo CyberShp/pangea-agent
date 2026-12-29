@@ -274,6 +274,7 @@ def _case_level(record: Any) -> str:
     if (
         isinstance(body, dict)
         and body.get("format_version") == "behavior-test-case-v1"
+        and isinstance(body.get("test_level"), str)
         and body.get("test_level") in _CASE_LEVELS
     ):
         return str(body["test_level"])
@@ -285,6 +286,7 @@ def _case_purpose(record: Any) -> str:
     if (
         body is not None
         and body.get("format_version") == "behavior-test-case-v1"
+        and isinstance(body.get("purpose"), str)
         and body.get("purpose") in _CASE_PURPOSES
     ):
         return str(body["purpose"])
@@ -302,32 +304,34 @@ def _frozen_coverage_input(state: dict, name: str) -> list | None:
 
 def _coverage_summary(state: dict, case_records: list) -> dict:
     """Count explicit, unambiguous IDs only; never infer semantic coverage."""
-    gaps = _frozen_coverage_input(state, "coverage-gaps.json")
-    counts = Counter(row["coverage_id"] for row in gaps or []
-                     if isinstance(row, dict) and isinstance(row.get("coverage_id"), str) and row["coverage_id"])
-    readable = gaps is not None and all(isinstance(row, dict) and isinstance(row.get("coverage_id"), str)
-                                        and row["coverage_id"].strip() for row in gaps)
-    known = {key for key, count in counts.items() if count == 1} if readable else None
-    refs = set()
+    from pangea_agent.coverage_diagnostics import coverage_index, coverage_target
+    known = coverage_index(_frozen_coverage_input(state, "coverage-gaps.json"))
+    valid = {id(rows[0]) for rows in (known or {}).values() if len(rows) == 1}
+    linked, unverified = set(), set()
     linked_cases = 0
     linked_coverage_cases = 0
     for record in case_records:
         body = _body_mapping(record.body) or {}
-        case_refs = set()
+        case_linked = False
         for ref in _items(body.get("coverage_refs")):
             value = ref.get("coverage_id") if isinstance(ref, dict) else ref
-            if isinstance(value, str) and value:
-                case_refs.add(value)
-        refs.update(case_refs)
-        if known is not None and case_refs & known:
+            if not isinstance(value, str) or not value.strip():
+                continue
+            target = coverage_target(ref, (known or {}).get(value, []))
+            if target is None:
+                unverified.add(value)
+            else:
+                linked.add(id(target))
+                case_linked = True
+        if case_linked:
             linked_cases += 1
             linked_coverage_cases += body.get("purpose") == "coverage"
-    return {"valid_gaps": len(known) if known is not None else None,
+    return {"valid_gaps": len(valid | linked) if known is not None else None,
             "coverage_cases": sum((_body_mapping(record.body) or {}).get("purpose") == "coverage" for record in case_records),
             "linked_cases": linked_cases if known is not None else None,
             "linked_coverage_cases": linked_coverage_cases if known is not None else None,
-            "linked_valid_gaps": len(refs & known) if known is not None else None,
-            "unverified_refs": len(refs - known) if known is not None else len(refs)}
+            "linked_valid_gaps": len(linked) if known is not None else None,
+            "unverified_refs": len(unverified)}
 
 
 def _markdown_list(value: Any, empty: str = "无") -> list[str]:
@@ -701,7 +705,7 @@ def _case_instrumentation_markdown(instrumentation: Any) -> list[str]:
 
 def _case_coverage_markdown(record: Any, body: dict, gaps: list | None, sources: list | None) -> list[str]:
     """Present frozen facts and authored rationale separately; never infer a trigger."""
-    from pangea_agent.coverage_diagnostics import coverage_reference_diagnostics
+    from pangea_agent.coverage_diagnostics import coverage_reference_diagnostics, coverage_target
 
     lines = ["", "##### 冻结缺口事实", ""]
     if gaps is None:
@@ -717,7 +721,10 @@ def _case_coverage_markdown(record: Any, body: dict, gaps: list | None, sources:
         if not matches:
             continue
         lines.extend(["", f"**冻结引用：{_markdown_cell(identifier)}**", ""])
-        if len(matches) != 1:
+        target = coverage_target(ref, matches)
+        if target is not None:
+            matches = [target]
+        elif len(matches) != 1:
             lines.append("编号重复或冲突，无法唯一核实；以下原始记录全部保留，不选择其中之一。")
         for gap in matches:
             lines.extend(["", _mapping_markdown(gap), ""])
@@ -1163,11 +1170,18 @@ def _behavior_markdown(
         {"coverage"},
     )
     add_records(
-        "风险用例",
+        "风险用例" if scene is None or scene["presentation"]["risks"] else "其他已记录用例（作者声明风险目的）",
         delivery,
         {"test_case", "test_case_group"},
         {"business_blackbox", "developer_assisted"},
         {"risk"},
+    )
+    add_records(
+        "待分类用例（测试目的未声明或无法识别）",
+        delivery,
+        {"test_case", "test_case_group"},
+        {"business_blackbox", "developer_assisted"},
+        {"unclassified"},
     )
     add_records(
         "开发辅助附录",

@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from pangea_agent.report.source_first import _behavior_markdown, _case_markdown, _coverage_summary, _html
+from pangea_agent.analysis_scenarios import SCENES, scene_spec
+from pangea_agent.models.source_first import NoteRecord
 
 
 def record(body):
@@ -73,6 +75,11 @@ with tempfile.TemporaryDirectory() as td:
     stats = _coverage_summary(state, [record(body)])
     assert stats['valid_gaps'] == 1 and stats['linked_valid_gaps'] == 1
     assert stats['unverified_refs'] == 1 and stats['coverage_cases'] == 1
+    explicit = {**body, 'coverage_refs': [{'coverage_id': 'G1', 'file_path': 'src/request.c'}]}
+    stats = _coverage_summary(state, [record(explicit)])
+    assert (stats['valid_gaps'], stats['linked_valid_gaps'], stats['unverified_refs']) == (2, 1, 0)
+    detail = _case_markdown(record(explicit), coverage_gaps=[*gaps, conflict])
+    assert 'src/request.c' in detail and 'conflicting/path.c' not in detail
     action = {'stage': 'unit_analysis', 'status': 'accepted', 'task': {'unit_id': 'u'}}
     result = SimpleNamespace(records=[record(body)], warnings=[])
     report = _behavior_markdown(state, {}, [(action, result)])
@@ -94,6 +101,23 @@ with tempfile.TemporaryDirectory() as td:
     (inputs / 'coverage-gaps.json').write_text('{broken')
     assert _coverage_summary(state, [record(body)])['valid_gaps'] is None
     assert '不可读取，无法核实' in _behavior_markdown(state, {}, [(action, result)])
+    (inputs / 'coverage-gaps.json').write_text('[{}]')
+    assert _coverage_summary(state, [record(body)])['valid_gaps'] is None
+    (inputs / 'coverage-gaps.json').unlink()
+    assert _coverage_summary(state, [record(body)])['valid_gaps'] is None
+    for scenario in SCENES:
+        for purpose in (None, ['invalid'], 'branch', 'risk'):
+            candidate = {**body, 'title': '保留此用例正文', 'purpose': purpose}
+            if purpose is None:
+                del candidate['purpose']
+            item = NoteRecord(record_id='case', kind='test_case', body=candidate, created_revision=1)
+            result = SimpleNamespace(records=[item], warnings=[],
+                                     binding=SimpleNamespace(action_id='unit', task_id='unit'))
+            report = _behavior_markdown(state, {}, [(action, result)], scene=scene_spec(scenario))
+            assert '1/1' in report and '100.0%' in report
+            assert ('## 待分类用例' in report) == (purpose not in ('branch', 'risk'))
+            for output in (report, _html(report)):
+                assert '保留此用例正文' in output and '正常请求后断网' in output, (scenario, purpose)
 
 # Author headings must not terminate the case's HTML detail before its gap facts.
 class RecordText(HTMLParser):

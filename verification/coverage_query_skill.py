@@ -1,4 +1,5 @@
 """Coverage skill selection, package availability and isolated execution."""
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,10 +7,80 @@ import unittest
 from unittest.mock import patch
 
 from pangea_agent.assets import asset_detail
-from pangea_agent.documents.coverage_query import local_query_skill, query_coverage
+from pangea_agent.documents.coverage_query import collect_pages, local_query_skill, query_coverage
 
 
 class LocalCoveragePackage(unittest.TestCase):
+    def test_request_identity_conflicts_alias_and_legacy(self):
+        with TemporaryDirectory() as root:
+            package = Path(root) / "skill"
+            (package / "scripts").mkdir(parents=True)
+            (package / "SKILL.md").write_text("fixture")
+            request = {"product": "A", "c_version": "new", "b_version": "B1", "scope": "M"}
+            identity = {key: request[key] for key in ("product", "c_version", "b_version")}
+
+            def run(fields):
+                page = {"status": "success", "scope": {"requested": "M", "recursive": True},
+                        "pagination": {"has_more": False, "returned_files": 1, "total_files": 1},
+                        "uncovered_functions": [{"source": "summary", "file_path": "M/a.c",
+                                                 "uncovered_functions": ["foo"]}], **fields}
+                (package / "scripts/coverage_query.py").write_text(f"print({json.dumps(page)!r})")
+                result = query_coverage(root, request, skill_root=str(package))
+                self.assertEqual(json.loads(Path(result["raw_path"]).read_text())["status"], "success")
+                return result
+
+            for key in identity:
+                result = run({**identity, key: "other", "query_resolution": {"status": "matched"}})
+                self.assertIsNone(result["asset"])
+                self.assertEqual(result["status"], "error")
+                self.assertEqual(result["query_identity"]["conflicts"], [key])
+            self.assertEqual(run(identity)["query_identity"]["status"], "matched")
+            resolved = {**identity, "product": "Product A"}
+            mapping = {"status": "matched", "requested": identity, "resolved": resolved}
+            canonical = {"status": "matched", "product": "A", "version": "A new", "version_id": "canonical"}
+            for fields in ({}, {**resolved, "query_resolution": mapping},
+                           {**identity, "c_version": "A new", "query_resolution": canonical}):
+                result = run(fields)
+                self.assertEqual(result["status"], "success", result)
+                self.assertEqual(result["query_identity"]["status"], "unverified")
+                self.assertTrue(result["warnings"])
+                self.assertEqual(result["asset"]["status"], "available")
+                self.assertEqual(result["query_resolution"], fields.get("query_resolution"))
+
+    def test_pagination_counts_and_ranges_preserve_partial_data(self):
+        with TemporaryDirectory() as root:
+            def collect(*parts):
+                pages = iter(parts)
+
+                def respond(argv, *, stdout, **kwargs):
+                    page = {"status": "success", "scope": {"requested": "M", "recursive": True},
+                            "snapshot": {"sources": [{"source": "summary", "coverage_timestamp": "t"}]},
+                            "pagination": next(pages)}
+                    stdout.write(json.dumps(page).encode())
+                    return type("Result", (), {"returncode": 0})
+
+                with patch("pangea_agent.documents.coverage_query.subprocess.run", side_effect=respond):
+                    return collect_pages(["query", "--scope", "M"], Path(root), 10)[0]
+
+            tail = {"returned_files": 1, "has_more": False, "total_files": 50}
+            first = {**tail, "has_more": True, "returned_files": 49, "continue_with": {"offset": 49}}
+            for parts, expected, count in [
+                ([tail], False, 1), ([first, tail], True, 50),
+                ([{**tail, "total_files": 0, "returned_files": 0}], True, 0),
+                ([{**tail, "total_files": None}], False, 1),
+                ([{**first, "continue_with": {"offset": 50}}, tail], False, 50),
+                ([{**first, "continue_with": {"offset": 0}}], False, 49),
+                ([first, {**tail, "offset": 0}], False, 50),
+                ([first, {**tail, "total_files": 49}], False, 50),
+            ]:
+                data = collect(*parts)
+                self.assertEqual(data["pagination"]["complete"], expected, parts)
+                self.assertEqual(data["pagination"]["returned_files"], count)
+                self.assertEqual(len(data["pagination"]["pages"]), len(parts))
+                self.assertEqual(data["status"], "success" if expected else "partial")
+                if not expected:
+                    self.assertTrue(data["warnings"])
+
     def test_bound_package_is_independent_of_legacy_mount_and_query_fields(self):
         with TemporaryDirectory() as root, patch.dict(os.environ, {"PANGEA_LOCAL_SKILLS_ROOT": root}):
             legacy = Path(root) / "coverage-query"
