@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from pangea_agent.fs_paths import long_path, glob_paths
+from pangea_agent.fs_paths import long_path
 
 from pathlib import Path
 
+from .languages import scope_paths
 from .branch_ids import assign_branch_ids
 from .cpp_branches import extract_branches
 from .cpp_resources import extract_resource_signals
 from .cpp_symbols import TreeSitterUnavailableError, extract_functions, parse_cpp_file
 
 CODE_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh"}
-IGNORED_PARTS = {".git", "build", "dist", "third_party", "node_modules", "__pycache__"}
 KNOWN_EXTENSION_ERRORS = {"__attribute__((unused))", ")"}
 
 
@@ -24,16 +24,8 @@ def build_lightweight_inventory(repositories: list[dict], module_scope: list[str
         seen_paths: set[Path] = set()
         for scope in module_scope or ["."]:
             scoped_root = root / scope
-            if not long_path(scoped_root).exists():
-                continue
-            candidates = [scoped_root] if long_path(scoped_root).is_file() else glob_paths(scoped_root, "*", recursive=True)
-            for path in candidates:
-                if (
-                    not long_path(path).is_file()
-                    or path.suffix.lower() not in CODE_SUFFIXES
-                    or any(part in IGNORED_PARTS for part in path.parts)
-                    or path in seen_paths
-                ):
+            for path in scope_paths(root, scoped_root):
+                if path.suffix.lower() not in CODE_SUFFIXES or path in seen_paths:
                     continue
                 seen_paths.add(path)
                 lines = long_path(path).read_text(encoding="utf-8", errors="replace").splitlines()

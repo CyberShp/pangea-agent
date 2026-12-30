@@ -8,7 +8,9 @@ python -m pangea_agent.cli.main source-scope-preview --data-root 'C:\Pangea\data
 
 返回标准 CLI envelope。`result` 包含 `preview_state=complete`、`normalized_scope`、全量去重 `matched_file_count`、`files[{relative_path,size_bytes}]`、`rules_revision`、`scope_revision`。此命令不创建 Run，不派发 Agent，不读取凭据。
 
-预览复用 `inventory.on_demand.requested_files`、语言检测和忽略规则；不扩展父目录、不根据目标名称推测路径。空选择、目录消失、路径或软链越界、混合语言和读取故障显式失败；合法范围没有支持的源码时返回完整的 0 命中结果。客户端不能以 0 命中或预览失败启动新建分析。
+预览、主责清单和按需结构索引共用目录扫描规则。选择 `src` 时，扫描默认略过其下的 `build`、`dist`、`third_party` 等目录。明确选择 `src/build` 或 `third_party/nvme` 时支持直接纳入。Git 元数据和内部运行目录（包括指向这些目录的别名）仍排除。越界路径和读取故障会显式失败，合法的空目录返回 0 个文件。
+
+`scope_details` 列出每个起始目录的 `directory`、`matched_file_count`、`excluded`。排除统计区分默认略过的子目录、受保护路径、目录链接和无法识别语言的文件。重叠范围分别统计，整体按仓库和路径去重。可以混合选择受支持语言。总数为 0 时无法提交新分析。
 
 新合同可带 `expected_scope_revision`。该版本绑定仓库、规范范围、枚举规则和文件路径集合，不表示源码内容版本；实际内容仍由原冻结流程复制保存。source-first 在输入冻结前、后核对当前文件集合；变化时返回 `SOURCE_SCOPE_CHANGED`，要求重新预览。旧合同不带该字段时行为保持兼容。没有新增源码质量判断、语义门禁或分析步骤。
 

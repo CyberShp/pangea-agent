@@ -10,6 +10,7 @@ from pangea_agent.cli.public_api import stop_run
 from pangea_agent.graph.nodes.open_run import open_run
 from pangea_agent.inventory.selected_directories import validate_selected_directories
 from pangea_agent.inventory.scope_preview import preview_scope
+from pangea_agent.inventory.multilanguage import build_inventory
 from pangea_agent.inventory.test_tool_sources import preview_test_tools
 
 
@@ -51,6 +52,35 @@ class SelectedDirectoryBoundaries(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.create(test_tool_sources=[{'repo_id': 'repo', 'paths': ['.']}])
         self.assertTrue(self.create()['agent_actions'])
+
+    def test_explicit_module_overrides_discovery_exclusion_but_not_metadata(self):
+        for relative in ['third_party/nvme/io.c', 'src/core.c', 'src/build/tool.lua',
+                         'src/.git/ignored.c', '.pangea/private.py', 'src/notes.txt']:
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('int io(void) { return 0; }' if relative.endswith('.c') else 'return 0')
+        (self.repo / 'metadata-alias').symlink_to(self.repo / 'src/.git', target_is_directory=True)
+        for paths in [['.pangea'], ['src/.git'], ['metadata-alias']]:
+            preview = preview_scope(str(self.root), 'repo', paths)
+            self.assertEqual(preview['matched_file_count'], 0)
+            self.assertIn('protected', preview['scope_details'][0]['excluded'])
+        automatic = preview_scope(str(self.root), 'repo', ['src'])
+        self.assertEqual(automatic['matched_file_count'], 1)
+        self.assertEqual(automatic['scope_details'][0]['excluded'],
+                         {'ignored:build': 1, 'protected': 1, 'unsupported': 1})
+        for selected, expected in [
+            (['third_party/nvme'], ['third_party/nvme/io.c']),
+            (['src', 'third_party/nvme', 'src/build'], ['src/build/tool.lua', 'src/core.c', 'third_party/nvme/io.c']),
+        ]:
+            preview = preview_scope(str(self.root), 'repo', selected)
+            self.assertEqual([file['relative_path'] for file in preview['files']], expected)
+            self.assertTrue(all(d['matched_file_count'] == 1 for d in preview['scope_details']))
+            run = self.create(source_scope=selected, expected_scope_revision=preview['scope_revision'])
+            frozen = self.root / 'runs' / run['run_id'] / 'inputs'
+            manifest = read_json(frozen / 'source-manifest.json')
+            self.assertEqual(manifest['scope_expansion']['groups'][0]['code_paths'], expected)
+            inventory = build_inventory([{'repo_id': 'repo', 'source_root': str(frozen / 'source/repo')}], expected)
+            self.assertEqual([f['path'] for f in inventory['files']], expected)
 
     def test_frozen_root_and_file_runs_resume_without_revalidation_or_rewrite(self):
         for scope in [['.'], ['中文 空格,目录/api.c']]:

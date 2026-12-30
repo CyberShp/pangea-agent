@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pangea_agent.fs_paths import long_path, resolve_path, glob_paths
+from pangea_agent.fs_paths import long_path, resolve_path, walk_paths
 
 from pathlib import Path
 import re
@@ -54,29 +54,76 @@ def file_language(path: Path) -> str | None:
     return None
 
 
-def source_files(repositories: list[dict], scopes: list[str]):
+PROTECTED_PARTS = {".git", ".pangea", ".hg", ".svn"}
+IGNORED_PARTS = PROTECTED_PARTS | {"build", "dist", "third_party", "node_modules", "__pycache__", ".venv", "venv"}
+
+
+def _protected(relative: Path) -> bool:
+    return any(part.casefold() in PROTECTED_PARTS for part in relative.parts)
+
+
+def scope_paths(root: Path, candidate: Path, excluded: dict | None = None):
+    """User-selected ancestry overrides discovery defaults, never repository boundaries."""
+    def skip(reason):
+        if excluded is not None:
+            excluded[reason] = excluded.get(reason, 0) + 1
+
+    def checked(path):
+        resolved = resolve_path(path)
+        _ensure_inside_repository(resolved, resolved_root)
+        if _protected(path.relative_to(root)) or _protected(resolved.relative_to(resolved_root)):
+            skip("protected")
+            return False
+        return True
+
+    def unreadable(error):
+        raise error
+
+    resolved_root = resolve_path(root)
+    if not checked(candidate) or not long_path(candidate).exists():
+        return
+    if long_path(candidate).is_file():
+        yield candidate
+        return
+    for directory, children, names in walk_paths(candidate, onerror=unreadable):
+        parent = Path(directory)
+        for name in list(children):
+            child = parent / name
+            if name in IGNORED_PARTS or name.casefold() in PROTECTED_PARTS:
+                skip("protected" if name.casefold() in PROTECTED_PARTS else "ignored:" + name)
+                children.remove(name)
+            elif not checked(child) or long_path(child).is_symlink():
+                if long_path(child).is_symlink():
+                    skip("link")
+                children.remove(name)
+        for name in names:
+            path = parent / name
+            if checked(path) and long_path(path).is_file():
+                yield path
+
+
+def source_files(repositories: list[dict], scopes: list[str], *, scope_details=None):
     """Yield unique in-bound source files, retaining repository identity."""
-    seen = set()
+    seen = {}
     for repository in repositories:
         root = resolve_path(Path(repository["source_root"]))
         for scope in scopes or ["."]:
             candidate = root / _normalize(scope)
-            _ensure_inside_repository(resolve_path(candidate), root)
-            if not long_path(candidate).exists():
-                continue
-            paths = [candidate] if long_path(candidate).is_file() else glob_paths(candidate, "*", recursive=True)
-            for path in paths:
-                if _ignored(path, root):
-                    continue
-                _ensure_inside_repository(resolve_path(path), root)
-                if not long_path(path).is_file():
-                    continue
+            detail = {"directory": scope, "matched_file_count": 0, "excluded": {}}
+            if scope_details is not None:
+                scope_details.append(detail)
+            for path in scope_paths(root, candidate, detail["excluded"]):
                 key = (repository["repo_id"], path.relative_to(root).as_posix())
-                if key in seen:
+                fresh = key not in seen
+                if fresh:
+                    seen[key] = file_language(path)
+                language = seen[key]
+                if not language:
+                    counts = detail["excluded"]
+                    counts["unsupported"] = counts.get("unsupported", 0) + 1
                     continue
-                seen.add(key)
-                language = file_language(path)
-                if language:
+                detail["matched_file_count"] += 1
+                if fresh:
                     yield repository, path, language
 
 
@@ -90,18 +137,6 @@ def detect_analysis_languages(repositories: list[dict], requested_scopes: list[s
 def language_mode(languages: list[str]) -> str:
     return languages[0] if len(languages) == 1 else "mixed"
 
-IGNORED_PARTS = {
-    ".git",
-    ".pangea",
-    "build",
-    "dist",
-    "third_party",
-    "node_modules",
-    "__pycache__",
-    ".venv",
-    "venv",
-}
-
 
 def detect_analysis_language(
     repositories: list[dict], requested_scopes: list[str]
@@ -111,10 +146,6 @@ def detect_analysis_language(
 
 def _normalize(value: str) -> str:
     return value.replace("\\", "/").strip("/") or "."
-
-
-def _ignored(path: Path, root: Path) -> bool:
-    return any(part in IGNORED_PARTS for part in path.relative_to(root).parts)
 
 
 def _ensure_inside_repository(path: Path, root: Path) -> None:

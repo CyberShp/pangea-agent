@@ -1,17 +1,17 @@
 """Read-only projection of the exact explicit source selection used by source-first."""
 from __future__ import annotations
 
-from pangea_agent.fs_paths import walk_paths, long_path, resolve_path
+from pangea_agent.fs_paths import long_path, resolve_path
 
 import hashlib
 import json
 from pathlib import Path
 
-from .languages import C_CPP_SUFFIXES, LUA_SUFFIXES, IGNORED_PARTS, detect_analysis_languages, language_mode, file_language, PYTHON_SUFFIXES, SHELL_SUFFIXES
-from .on_demand import requested_files
+from .languages import C_CPP_SUFFIXES, LUA_SUFFIXES, IGNORED_PARTS, PROTECTED_PARTS, source_files, language_mode, PYTHON_SUFFIXES, SHELL_SUFFIXES
 from pangea_agent.repositories.resolver import resolve_repositories_from_contract
 
 RULES_REVISION = hashlib.sha256(json.dumps({
+    "selection": "explicit-directories-v2", "protected": sorted(PROTECTED_PARTS),
     "policy": "on-demand-v1", "c_cpp": sorted(C_CPP_SUFFIXES),
     "lua": sorted(LUA_SUFFIXES), "python": sorted(PYTHON_SUFFIXES),
     "shell": sorted(SHELL_SUFFIXES), "shebang": "sh-bash-python-v1", "ignored": sorted(IGNORED_PARTS),
@@ -35,41 +35,26 @@ def preview_scope(data_root: str, repository: str, source_scope: list[str], *, r
         raise ValueError("源码范围必须是非空相对路径")
     scopes = sorted(set(item.strip().replace("\\", "/") for item in source_scope))
     repositories = resolve_repositories_from_contract({"repository": repository}, data_root)
-    for repo in repositories:
-        root = resolve_path(Path(repo["source_root"]))
+    roots = {repo["repo_id"]: resolve_path(Path(repo["source_root"])) for repo in repositories}
+    for root in roots.values():
         for scope in scopes:
             candidate = resolve_path(root / scope)
             candidate.relative_to(root)
             if not long_path(candidate).exists():
                 raise ValueError(f"源码范围不存在：{scope}")
-            if long_path(candidate).is_dir():
-                # pathlib.rglob may omit unreadable subtrees. A preview must fail
-                # explicitly rather than presenting a partial file count as final.
-                def unreadable(error):
-                    raise error
-                for _directory, directories, _files in walk_paths(candidate, onerror=unreadable):
-                    directories[:] = [name for name in directories if name not in IGNORED_PARTS]
-    try:
-        languages = detect_analysis_languages(repositories, scopes)
-        language = language_mode(languages)
-    except ValueError as exc:
-        if str(exc) == "用户指定范围没有可分析的 C/C++、Lua、Python 或 sh/Bash 源码":
-            return {"preview_state": "complete", "normalized_scope": scopes,
-                    "matched_file_count": 0, "files": [], "rules_revision": RULES_REVISION,
-                    "scope_revision": scope_revision(repository, scopes, [])}
-        raise
-    expansion = requested_files(repositories, scopes, language)
-    roots = {repo["repo_id"]: Path(repo["source_root"]) for repo in repositories}
+    details = []
     files = []
-    for group in expansion["groups"]:
-        for relative in group["code_paths"]:
-            file = roots[group["repo_id"]] / relative
-            # Validate accessibility now; never turn a read fault into zero hits.
-            with long_path(file).open("rb") as source:
-                source.read(1)
-            files.append({"relative_path": relative, "size_bytes": long_path(file).stat().st_size, "language": file_language(file)})
+    for repo, file, language in source_files(repositories, scopes, scope_details=details):
+        # Validate accessibility now; never turn a read fault into zero hits.
+        with long_path(file).open("rb") as source:
+            source.read(1)
+        relative = file.relative_to(roots[repo["repo_id"]]).as_posix()
+        files.append({"relative_path": relative, "size_bytes": long_path(file).stat().st_size, "language": language})
+    files.sort(key=lambda item: item["relative_path"])
+    languages = sorted({item["language"] for item in files})
     return {"preview_state": "complete", "normalized_scope": scopes,
-            "analysis_language": language, "analysis_languages": languages, "matched_file_count": len(files), "files": files,
+            **({"analysis_language": language_mode(languages), "analysis_languages": languages} if languages else {}),
+            "matched_file_count": len(files), "files": files, "scope_details": details,
             "rules_revision": RULES_REVISION,
             "scope_revision": scope_revision(repository, scopes, [item["relative_path"] for item in files])}
 

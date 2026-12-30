@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from pangea_agent.fs_paths import long_path, glob_paths
+from pangea_agent.fs_paths import long_path
 
 from pathlib import Path
 
 from .branch_ids import assign_branch_ids
-from .languages import IGNORED_PARTS, LUA_SUFFIXES
+from .languages import LUA_SUFFIXES, scope_paths
 from .lua_resources import extract_lua_resource_signals
 from .lua_symbols import TreeSitterLuaUnavailableError, parse_lua_file
 
@@ -20,21 +20,8 @@ def build_lua_inventory(repositories: list[dict], module_scope: list[str]) -> di
         seen_paths: set[Path] = set()
         for scope in module_scope or ["."]:
             scoped_root = root / scope
-            if not long_path(scoped_root).exists():
-                continue
-            candidates = (
-                [scoped_root] if long_path(scoped_root).is_file() else glob_paths(scoped_root, "*", recursive=True)
-            )
-            for path in candidates:
-                if (
-                    not long_path(path).is_file()
-                    or path.suffix.lower() not in LUA_SUFFIXES
-                    or any(
-                        part in IGNORED_PARTS
-                        for part in path.relative_to(root).parts
-                    )
-                    or path in seen_paths
-                ):
+            for path in scope_paths(root, scoped_root):
+                if path.suffix.lower() not in LUA_SUFFIXES or path in seen_paths:
                     continue
                 seen_paths.add(path)
                 relative_path = path.relative_to(root).as_posix()
