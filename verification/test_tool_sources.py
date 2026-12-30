@@ -46,6 +46,16 @@ class TestToolSources(unittest.TestCase):
         task = read_json(Path(created["agent_actions"][0]["task_path"]))
         return created, run, task
 
+    def test_analysis_ignores_retired_local_and_official_card_directories(self):
+        for name in ("knowledge-pack", "official-knowledge-pack"):
+            write_json(self.root / name / "cards/attested/example.json", {
+                "id": "example", "title": "obsolete", "status": "human_attested",
+                "attestation": {"attested_by": "test", "reason": "fixture"},
+            })
+        _, run, task = self.create([])
+        self.assertFalse((run / "inputs/test-capabilities.json").exists())
+        self.assertNotIn("test_capabilities", [entry["input_id"] for entry in task["inputs"]])
+
     def test_cross_repository_frozen_reference_and_original_worker(self):
         sources = [{"repo_id": "tools", "paths": ["src", "scripts"]}]
         preview = preview_test_tools(str(self.root), sources)
@@ -69,6 +79,7 @@ class TestToolSources(unittest.TestCase):
         action = next(a for a in read_json(run / "progress.json")["actions"].values() if a["role"] == "analysis")
         worker = read_json(Path(action["task_path"]))
         self.assertEqual(worker["test_tool_reference_paths"], task["test_tool_reference_paths"])
+        self.assertNotIn("test_capabilities", [entry["input_id"] for entry in worker["inputs"]])
         self.put("tools", "scripts/probe.py", "CHANGED AFTER FREEZE")
         binding = (str(self.root), created["run_id"], action["action_id"], "worker")
         bind_action(*binding)

@@ -54,11 +54,10 @@ observe 说明如何确认实际命中。遇到需内部故障构造的分支时
 
 一条组织好即保存，不等全单元整理完或额外审核/修正阶段；复杂候选的缺口不推迟已有有效交付。续接、压缩和机械修复复用本 task 冻结规则及已保存依据，仅补当前缺口。语义判断由原 worker 完成，Python 不补写正文、不按符号拒写、不自动重分类或更改准备度。
 
-## 按需使用已选测试工具参考与外置测试手段目录
+## 按需使用已选测试工具参考
 
 当前 task 的 test_tool_reference_paths 是用户为本 Run 冻结的测试能力参考，不是被测对象；只用现有 source-search/source-read 按需核实，不对工具做分支、风险或覆盖分析，不全量阅读工具仓库，不执行工具，也不要求用户先写完整操作说明。
-若当前 task.inputs 同时包含 `test_capabilities`，先通过 `input-read --input-id test_capabilities` 读取本 Run 冻结的外置正式测试与故障手段目录（含 `id`、`title`、`domain`、`intent`、`action_summary`、`observation_summary`、`cleanup_summary`）。仅当当前被测源码确实实现了对应的外部事件响应、异常分支、重连恢复或健康巡检逻辑时，按需将内部路径映射为目录中匹配的外部测试/故障动作及观测、恢复步骤，并在 `readiness_reason` 或共用操作 `note` 中标明所引用的能力卡 `id`；**严禁脱离当前源码职责，把目录中与本模块无关的故障手段生搬硬套进用例**。
-当候选用例缺少操作入口、参数、外部观测或清理/恢复方法时，先在 `test_capabilities` 与 `test_tool_reference_paths` 中核实真实能力及适用前提后再写操作。没有匹配手段或冻结材料仍不足时，保留测试目标和具体缺口（按 `instrumentation-readiness-v1` 标 `needs_instrumentation` 并定位 `instrumentation.points`，或标 `unknown`），不猜子命令、参数、时限、注入开关，也不把手工置位内部变量伪写成测试步骤。
+当候选用例缺少操作入口、参数、外部观测或清理/恢复方法时，先核实当前源码是否响应对应的外部事件，并按需从本次冻结的 `test_tool_reference_paths` 核对操作方式和适用前提。没有匹配手段或冻结材料仍不足时，保留测试目标和具体缺口（按 `instrumentation-readiness-v1` 标 `needs_instrumentation` 并定位 `instrumentation.points`，或标 `unknown`），不猜子命令、参数、时限、注入开关，也不把手工置位内部变量伪写成测试步骤。
 
 复用现有 kind=note 保存共用操作说明：body 使用已有 title、note_id、content、source_evidence 等字段。content 面向执行人员写清执行主机与目录、工具/产品版本及环境前提、带占位符的真实命令模板、参数单位/取值和填法、工具自动完成的行为、外部观测入口、清理/恢复及其依据。未知项明确写未知；命令模板的注释只解释操作，不把内部推演或每例的产品预期塞进共用说明。源码位置使用 repo_id:path:line，记录“已核对冻结资料，未实际执行”。不要求每条用例复制整份共用说明。
 
